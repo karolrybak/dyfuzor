@@ -5,7 +5,7 @@ import {
 	type IdeogramPromptInput,
 	type IdeogramStyle,
 	ideogramPrompt,
-} from "../../src/ideogram.ts"
+} from "../../src/ai/ideogram.ts"
 
 /** Link value marking the locked rectangle that defines the 0..1000 coordinate frame. */
 export const SCENE_LINK = "dyfuzor:scene"
@@ -36,15 +36,12 @@ interface Frame {
 	h: number
 }
 
-/** What `sceneToPrompt` returns: the prompt plus output dimensions from the frame aspect ratio. */
+/** What `sceneToPrompt` returns: the prompt plus output dimensions from the frame size. */
 export interface SceneResult {
 	prompt: IdeogramPrompt
 	width: number
 	height: number
 }
-
-/** Output-size preset: small/large pin the longest side to 512/2048; medium targets ~1 MP. */
-export type SizePreset = "small" | "medium" | "large"
 
 // The style fields the schema's PhotoStyle/ArtStyle union needs.
 const STYLE_FIELDS = ["aesthetics", "lighting", "medium", "photo", "art_style"] as const
@@ -174,33 +171,17 @@ function findFrame(elements: SceneElement[]): Frame {
 }
 
 /**
- * Output dimensions from the frame's aspect ratio, snapped to multiples of 16.
- * - `medium` (default): keep the area near ~1 MP (1024²).
- * - `small` / `large`: pin the longest side to 512 / 2048, preserving the aspect ratio.
+ * Output dimensions = the frame's raw pixel size, snapped to multiples of 16 and clamped to
+ * [16, 2048] (the Ideogram manual's range). No rescaling — resize the frame to set the size.
  */
-function frameDimensions(
-	frame: Frame,
-	preset: SizePreset = "medium",
-): { width: number; height: number } {
-	const ar = frame.h > 0 ? frame.w / frame.h : 1
-	const snap = (n: number) => Math.min(2048, Math.max(256, Math.round(n / 16) * 16))
-	if (preset === "medium") {
-		const TARGET = 1024
-		const h = Math.sqrt((TARGET * TARGET) / ar)
-		return { width: snap(h * ar), height: snap(h) }
-	}
-	const longest = preset === "small" ? 512 : 2048
-	const w = ar >= 1 ? longest : longest * ar
-	const h = ar >= 1 ? longest / ar : longest
-	return { width: snap(w), height: snap(h) }
+function frameDimensions(frame: Frame): { width: number; height: number } {
+	const snap = (n: number) => Math.min(2048, Math.max(16, Math.round(n / 16) * 16))
+	return { width: snap(frame.w), height: snap(frame.h) }
 }
 
-/** Cheap, prompt-free readout of the output size implied by the scene frame + size preset. */
-export function sceneDimensions(
-	elements: SceneElement[],
-	preset: SizePreset = "medium",
-): { width: number; height: number } {
-	return frameDimensions(findFrame(elements), preset)
+/** Cheap, prompt-free readout of the output size = the scene frame's size (snapped to ×16). */
+export function sceneDimensions(elements: SceneElement[]): { width: number; height: number } {
+	return frameDimensions(findFrame(elements))
 }
 
 /**
@@ -215,10 +196,7 @@ export function sceneDimensions(
  *   `text`, split on `::` into `text :: desc` (no `::` ⇒ desc = text). Each element's own
  *   stroke/fill colors (minus white/black) become its per-element `color_palette`.
  */
-export function sceneToPrompt(
-	elements: SceneElement[],
-	preset: SizePreset = "medium",
-): SceneResult {
+export function sceneToPrompt(elements: SceneElement[]): SceneResult {
 	const frame = findFrame(elements)
 
 	// Text bound to a container (rectangle label) — used both for panel fields and obj desc.
@@ -312,5 +290,5 @@ export function sceneToPrompt(
 	if (highLevel) input.highLevel = highLevel
 	const style = buildStyle(styleFields, palette)
 	if (style) input.style = style
-	return { prompt: ideogramPrompt(input), ...frameDimensions(frame, preset) }
+	return { prompt: ideogramPrompt(input), ...frameDimensions(frame) }
 }

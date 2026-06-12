@@ -1,10 +1,10 @@
 import { unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GenerateOptions, generate } from "./generate.ts"
-import type { DyfuzorConfig } from "./models.ts"
+import { type GenerateOptions, generate } from "../ai/generate.ts"
+import type { DyfuzorConfig } from "../ai/models.ts"
+import type { ModelId } from "../ai/types.ts"
 import { enqueue } from "./queue.ts"
-import type { ModelId } from "./types.ts"
 
 export interface ClipboardOptions {
 	/** Clipboard text starting with this prefix is treated as a prompt. */

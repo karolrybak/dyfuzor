@@ -18,12 +18,19 @@ export interface ModelFiles {
 	/** Unconditional transformer — Ideogram only. */
 	uncondDiffusionModel?: string
 	vae: string
-	llm: string
+	/** Qwen/FLUX.2-style single text encoder (`--llm`). klein/ideogram use this. */
+	llm?: string
+	/** FLUX.1-style CLIP-L text encoder (`--clip_l`). Used by flux-kontext. */
+	clipL?: string
+	/** FLUX.1-style T5-XXL text encoder (`--t5xxl`). Used by flux-kontext. */
+	t5xxl?: string
 }
 
 export interface ModelDefaults {
 	steps: number
 	cfgScale?: number
+	/** Distilled guidance scale for FLUX models (`--guidance`). */
+	guidance?: number
 	/** VRAM budget (GiB) for graph-cut segmented execution. */
 	maxVram?: number
 	streamLayers?: boolean
@@ -94,6 +101,25 @@ export const models: Record<ModelId, ModelDef> = {
 			steps: 12,
 			maxVram: 8,
 			streamLayers: true,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+		},
+	},
+	"flux-kontext": {
+		id: "flux-kontext",
+		promptKind: "text",
+		description:
+			"FLUX.1-Kontext-dev (Q4) — image edit: reference image + text prompt → edited image",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/flux-kontext/flux1-kontext-dev-Q4_K_M.gguf`,
+			vae: `${cfg.modelsDir}/flux-kontext/ae.safetensors`,
+			clipL: `${cfg.modelsDir}/flux-kontext/clip_l.safetensors`,
+			t5xxl: `${cfg.modelsDir}/flux-kontext/t5xxl_fp8_e4m3fn.safetensors`,
+		}),
+		defaults: {
+			steps: 20,
+			cfgScale: 1.0,
+			guidance: 2.5,
 			diffusionFlashAttn: true,
 			offloadToCpu: true,
 		},

@@ -1357,8 +1357,8 @@
     {
       "id": "Ur2jqhj8VcFqT2wI35ON6",
       "type": "rectangle",
-      "x": 171.10323669599245,
-      "y": 387.6275918083941,
+      "x": 149.47563252932548,
+      "y": 383.14842514172733,
       "width": 224.2881770921772,
       "height": 219.0925106018171,
       "angle": 0,
@@ -1376,8 +1376,8 @@
         "type": 3
       },
       "seed": 678905562,
-      "version": 374,
-      "versionNonce": 1373239205,
+      "version": 381,
+      "versionNonce": 1311747429,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1385,15 +1385,15 @@
           "type": "text"
         }
       ],
-      "updated": 1781230542044,
+      "updated": 1781242267550,
       "link": null,
       "locked": false
     },
     {
       "id": "SzdWFgw1rg3dUnkEz7Mzq",
       "type": "text",
-      "x": 208.4590333109287,
-      "y": 479.67384710930264,
+      "x": 186.83142914426173,
+      "y": 475.1946804426359,
       "width": 149.5765838623047,
       "height": 35,
       "angle": 0,
@@ -1409,11 +1409,11 @@
       "index": "b05",
       "roundness": null,
       "seed": 41983942,
-      "version": 166,
-      "versionNonce": 358988549,
+      "version": 173,
+      "versionNonce": 1895741637,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1781230542045,
+      "updated": 1781242267551,
       "link": null,
       "locked": false,
       "text": "Laser beam",
@@ -1731,8 +1731,8 @@
     {
       "id": "KIMHLTavAocSdqNY3ORbP",
       "type": "rectangle",
-      "x": 506.35699676492027,
-      "y": 410.6407215633951,
+      "x": 507.86741343158724,
+      "y": 394.33863823006163,
       "width": 224.2881770921772,
       "height": 219.0925106018171,
       "angle": 0,
@@ -1750,8 +1750,8 @@
         "type": 3
       },
       "seed": 1709062859,
-      "version": 484,
-      "versionNonce": 244336453,
+      "version": 494,
+      "versionNonce": 1869504421,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1759,15 +1759,15 @@
           "type": "text"
         }
       ],
-      "updated": 1781230541254,
+      "updated": 1781242270600,
       "link": null,
       "locked": false
     },
     {
       "id": "RJ4t5aYMJj48Fz1McDD7I",
       "type": "text",
-      "x": 543.7127933798565,
-      "y": 502.6869768643037,
+      "x": 545.2232100465235,
+      "y": 486.3848935309702,
       "width": 149.5765838623047,
       "height": 35,
       "angle": 0,
@@ -1783,11 +1783,11 @@
       "index": "b0M",
       "roundness": null,
       "seed": 1669507435,
-      "version": 276,
-      "versionNonce": 1911625381,
+      "version": 286,
+      "versionNonce": 1412244229,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1781230541254,
+      "updated": 1781242270600,
       "link": null,
       "locked": false,
       "text": "Laser beam",
@@ -1803,8 +1803,8 @@
     {
       "id": "jsdpZZYmFiDVnTKi6WqKm",
       "type": "rectangle",
-      "x": 403.66168426492027,
-      "y": 357.6485340633951,
+      "x": 400.69293426492027,
+      "y": 427.79176323006186,
       "width": 56.18661459217719,
       "height": 241.32688560181708,
       "angle": 0,
@@ -1822,8 +1822,8 @@
         "type": 3
       },
       "seed": 2007074373,
-      "version": 500,
-      "versionNonce": 2010360357,
+      "version": 516,
+      "versionNonce": 1337550021,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1831,15 +1831,15 @@
           "type": "text"
         }
       ],
-      "updated": 1781230537227,
+      "updated": 1781242268901,
       "link": null,
       "locked": false
     },
     {
       "id": "ZCEb9pXXS8prm0iefg_NY",
       "type": "text",
-      "x": 410.8669147787823,
-      "y": 408.3119768643037,
+      "x": 407.8981647787823,
+      "y": 478.45520603097043,
       "width": 41.776153564453125,
       "height": 140,
       "angle": 0,
@@ -1855,11 +1855,11 @@
       "index": "b0O",
       "roundness": null,
       "seed": 1149400485,
-      "version": 298,
-      "versionNonce": 1719999877,
+      "version": 314,
+      "versionNonce": 991593509,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1781230537227,
+      "updated": 1781242268901,
       "link": null,
       "locked": false,
       "text": "La\nser\nbe\nam",
@@ -1875,8 +1875,8 @@
     {
       "id": "AJFL0aUp1z5Ik16CJGTfM",
       "type": "rectangle",
-      "x": 742.5640280149203,
-      "y": 393.3750965633951,
+      "x": 762.2905905149203,
+      "y": 452.5938465633951,
       "width": 56.18661459217719,
       "height": 241.32688560181708,
       "angle": 0,
@@ -1894,8 +1894,8 @@
         "type": 3
       },
       "seed": 1658278091,
-      "version": 566,
-      "versionNonce": 715188965,
+      "version": 600,
+      "versionNonce": 408272235,
       "isDeleted": false,
       "boundElements": [
         {
@@ -1903,15 +1903,15 @@
           "type": "text"
         }
       ],
-      "updated": 1781230540477,
+      "updated": 1781242265451,
       "link": null,
       "locked": false
     },
     {
       "id": "FmZYjXrM5se754VQYwvqs",
       "type": "text",
-      "x": 749.7692585287823,
-      "y": 444.0385393643037,
+      "x": 769.4958210287823,
+      "y": 503.2572893643037,
       "width": 41.776153564453125,
       "height": 140,
       "angle": 0,
@@ -1927,11 +1927,11 @@
       "index": "b0Q",
       "roundness": null,
       "seed": 1290338155,
-      "version": 364,
-      "versionNonce": 2003584581,
+      "version": 398,
+      "versionNonce": 1831917579,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1781230540477,
+      "updated": 1781242265451,
       "link": null,
       "locked": false,
       "text": "La\nser\nbe\nam",
@@ -2002,7 +2002,7 @@
       "version": 18,
       "versionNonce": 620041061,
       "isDeleted": false,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1781230577215,
       "link": null,
       "locked": false,

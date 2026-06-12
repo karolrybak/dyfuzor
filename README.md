@@ -14,6 +14,7 @@ only pass what matters (prompt, resolution, seed, steps…).
 | `klein-4b`      | text     | ~6 s (4 steps)   | FLUX.2-klein-4B, plain text prompt   |
 | `ideogram4-q8`  | JSON     | ~3:47 (20 steps) | Ideogram-4, best detail              |
 | `ideogram4-q4`  | JSON     | ~2:00 (12 steps) | Ideogram-4, ~2× faster, softer       |
+| `flux-kontext`  | text + ref image | ~19 s (20 steps) | FLUX.1-Kontext-dev, image **edit** (`refImages`) |
 
 ## Usage
 
@@ -74,47 +75,30 @@ Returns `{ outputPath, seed, samplingSec, totalSec, command, log }`.
 Paths to `sd-cli` and the models dir default to this machine's locations; override
 per call with `config: { binPath, modelsDir }`.
 
-## Web frontend (Excalidraw → Ideogram)
+## Web control panel
 
-`web/` is a Vite + React app that uses Excalidraw as a visual scene editor for
-Ideogram. Run the server, then the frontend:
+`web/` is a Vite + React single-page panel that the server serves on `/` — so
+`bun run web:build && bun run serve` gives you the UI **and** the WS at
+`http://localhost:8787`. Two tabs:
+
+- **Tools** — pick a **task** (generate / edit / vision / complete), a **model** and **size**,
+  type a prompt, drop/paste/upload an image, hit **Run** → image (download) or JSON.
+- **Scene** — the Excalidraw → Ideogram editor: draw a scene, then **Generuj** (over WS) or
+  **Copy Ideogram JSON**.
+
+It speaks the same WS protocol other clients use.
 
 ```sh
-bun run serve        # ws backend on :8787 (terminal 1)
-bun run web:dev      # vite dev server, open the printed localhost URL (terminal 2)
+bun run web:build && bun run serve   # build the panel, serve UI + WS on :8787
+bun run web:dev                      # or: panel with HMR (also run `bun run serve`)
 ```
 
-The app opens the hand-designed starter template (`template.excalidraw`): a left
-panel of labelled input boxes, a palette, and the locked `dyfuzor:scene` frame on
-the right. Fields are classified **by their `link`** (box or free text — the shape
-doesn't matter); scene content is classified by shape. The mapping
-(`web/src/scene-to-prompt.ts`):
+## Excalidraw → Ideogram frontend
 
-| You draw…                                          | Becomes…                                            |
-| -------------------------------------------------- | --------------------------------------------------- |
-| locked rect, link `dyfuzor:scene`                  | the coordinate frame; its aspect ratio sets the output size (snapped to ×16) |
-| box/text, link `dyfuzor:title`                     | `high_level_description`                            |
-| box/text, link `dyfuzor:aesthetics`/`lighting`/`medium`/`art_style`/`photo` | the matching `style_description` field |
-| box `dyfuzor:palette` with colored rects inside    | `style_description.color_palette` (their fill colors, ≤16) |
-| box/text, link `dyfuzor:bg`                        | `background`                                        |
-| **inside the frame:** rectangle with bound text    | an `obj` element (`desc` = the text)                |
-| **inside the frame:** free text `literal :: description` | a `text` element (no `::` ⇒ `desc` = the text) |
-
-Any element inside the frame whose stroke/fill is a real color (not
-white/black/transparent) contributes that color to its per-element
-`color_palette` (≤5). The prompt shape is the arktype schema in `src/schema.ts`
-(the single source of truth, also used to validate before generation). Note
-`style_description` is all-or-nothing — it needs `aesthetics` + `lighting` +
-`medium` + (`art_style` or `photo`); the `color_palette` only attaches when the
-style is complete.
-
-Two modes (toggle in the panel):
-
-- **Local (GPU)** — **Generuj** maps the scene, sends it over the WebSocket, and
-  shows the result (click to download). Needs `bun run serve`.
-- **Online (copy)** — **Kopiuj prompt do schowka** copies the mapped prompt JSON
-  to paste into the Ideogram web app. No backend needed. Build a copy-only demo
-  with `VITE_DYFUZOR_MODE=online`.
+The visual scene editor (draw an Excalidraw layout → Ideogram JSON prompt) lives in its own
+standalone, backend-free repo: **`dyfuzor-web`** (deploys to GitHub Pages). The prompt shape
+it targets is the arktype schema in `src/schema/ideogram.ts` (the single source of truth here,
+also used to validate before generation).
 
 ## Notes
 

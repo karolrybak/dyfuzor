@@ -1,3 +1,4 @@
+cloned
 # dependencies
 node_modules/
 
@@ -20,9 +21,13 @@ dist/
 .env
 .env.*
 !.env.example
+matrix-credentials.json
 
 # editor / OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# codegraph daemon
+.codegraph/

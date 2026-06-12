@@ -1,0 +1,411 @@
+import { unlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ArkErrors } from "arktype"
+import type { Server, ServerWebSocket } from "bun"
+import { type GenerateOptions, generate } from "../ai/generate.ts"
+import type { IdeogramPrompt } from "../ai/ideogram.ts"
+import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
+import type { DyfuzorConfig } from "../ai/models.ts"
+import {
+	ClientRequest,
+	type CompleteRequest,
+	type GenerateRequest,
+	type ServerMessage,
+} from "../schema/websocket.ts"
+import { BrowserAgentHub } from "./browser-agent.ts"
+import { type ClipboardOptions, startClipboardWatcher } from "./clipboard.ts"
+import { type Logger, createLogger } from "./log.ts"
+import { type MatrixOptions, hasMatrixCreds, startMatrixBot } from "./matrix.ts"
+import { enqueue } from "./queue.ts"
+
+export type { GenerateRequest, ServerMessage } from "../schema/websocket.ts"
+
+/** Built web panel (Vite single-page app) served on `/` alongside the WS endpoint. */
+const WEB_DIST = join(import.meta.dir, "../../web/dist")
+
+/** Per-connection data: a normal protocol client, or the Tampermonkey browser agent. */
+type WsData = { kind: "client" } | { kind: "agent" }
+
+export interface ServeOptions {
+	port?: number
+	hostname?: string
+	/** Override binary/model locations passed to every generation. */
+	config?: Partial<DyfuzorConfig>
+	/** Directory for transient output files (default: OS tmpdir). */
+	tmpDir?: string
+	/** Also watch the Wayland clipboard for `dyfuzor://…` prompts. */
+	clipboard?: boolean | ClipboardOptions
+	/** Also run the Matrix bot (`!dyfuzor …` → image). Needs credentials (see `matrix.ts`). */
+	matrix?: boolean | MatrixOptions
+	/** Silence the timestamped server logs. */
+	quiet?: boolean
+	/** `-vv`: additionally log every full incoming request (base64 image data redacted). */
+	verbose?: boolean
+}
+
+/** Redact ONLY base64 image data URLs (can be MBs) — everything else (prompts, schemas) stays full. */
+function redact(value: unknown): unknown {
+	if (typeof value === "string") {
+		return /^data:[^;]*;base64,/i.test(value)
+			? `${value.slice(0, 40)}…(${value.length} chars)`
+			: value
+	}
+	if (Array.isArray(value)) return value.map(redact)
+	if (value && typeof value === "object") {
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redact(v)]))
+	}
+	return value
+}
+
+function send(ws: ServerWebSocket<WsData>, message: ServerMessage): void {
+	ws.send(JSON.stringify(message))
+}
+
+/** Short, single-line summary of a prompt for logging. */
+function promptSummary(prompt: string | IdeogramPrompt): string {
+	if (typeof prompt === "string") {
+		const t = prompt.replace(/\s+/g, " ").trim()
+		return t.length > 60 ? `"${t.slice(0, 57)}…"` : `"${t}"`
+	}
+	const count = prompt.compositional_deconstruction.elements.length
+	const hl = prompt.high_level_description?.replace(/\s+/g, " ").trim()
+	const head = hl ? (hl.length > 50 ? `"${hl.slice(0, 47)}…"` : `"${hl}"`) : "(no title)"
+	return `${head} +${count} element(s)`
+}
+
+function buildOptions(req: GenerateRequest, output: string, opts: ServeOptions): GenerateOptions {
+	const o: GenerateOptions = { model: req.model, prompt: req.prompt, output }
+	if (req.width !== undefined) o.width = req.width
+	if (req.height !== undefined) o.height = req.height
+	if (req.seed !== undefined) o.seed = req.seed
+	if (req.steps !== undefined) o.steps = req.steps
+	if (req.cfgScale !== undefined) o.cfgScale = req.cfgScale
+	if (req.guidance !== undefined) o.guidance = req.guidance
+	if (req.strength !== undefined) o.strength = req.strength
+	if (req.negativePrompt !== undefined) o.negativePrompt = req.negativePrompt
+	if (req.batchCount !== undefined) o.batchCount = req.batchCount
+	if (req.maxVram !== undefined) o.maxVram = req.maxVram
+	if (req.streamLayers !== undefined) o.streamLayers = req.streamLayers
+	if (req.diffusionFlashAttn !== undefined) o.diffusionFlashAttn = req.diffusionFlashAttn
+	if (req.offloadToCpu !== undefined) o.offloadToCpu = req.offloadToCpu
+	if (req.extraArgs !== undefined) o.extraArgs = req.extraArgs
+	if (opts.config) o.config = opts.config
+	return o
+}
+
+async function handleGenerate(
+	ws: ServerWebSocket<WsData>,
+	req: GenerateRequest,
+	opts: ServeOptions,
+	log: Logger,
+	id: number,
+	signal: AbortSignal,
+): Promise<void> {
+	const file = join(opts.tmpDir ?? tmpdir(), `dyfuzor-${crypto.randomUUID()}.png`)
+	const tmp = opts.tmpDir ?? tmpdir()
+	// Edit inputs may arrive as base64 data URLs (browser) — decode them to temp files.
+	const refs = await materializeImages(req.refImages, tmp)
+	const init = await materializeImages(req.initImage, tmp)
+	const mask = await materializeImages(req.maskImage, tmp)
+	const tmpImages = [...refs.temp, ...init.temp, ...mask.temp]
+	log(`#${id} ▶ generating…`)
+	try {
+		const genOpts = buildOptions(req, file, opts)
+		genOpts.signal = signal
+		if (refs.paths.length) genOpts.refImages = refs.paths
+		if (init.paths[0]) genOpts.initImage = init.paths[0]
+		if (mask.paths[0]) genOpts.maskImage = mask.paths[0]
+		if (req.verbose) genOpts.onLog = (line) => send(ws, { type: "log", line })
+
+		const result = await generate(genOpts)
+		const bytes = await Bun.file(result.outputPath).bytes()
+		send(ws, {
+			type: "result",
+			seed: result.seed,
+			samplingSec: result.samplingSec,
+			totalSec: result.totalSec,
+			mime: "image/png",
+			size: bytes.byteLength,
+		})
+		ws.send(bytes)
+		const kb = (bytes.byteLength / 1024).toFixed(0)
+		log(
+			`#${id} ✓ done — seed ${result.seed}, sampling ${result.samplingSec}s, total ${result.totalSec}s, ${kb} kB`,
+		)
+	} catch (err) {
+		if (signal.aborted) {
+			log(`#${id} ⊘ aborted`)
+			try {
+				send(ws, { type: "error", message: "aborted" })
+			} catch {}
+		} else {
+			const message = err instanceof Error ? err.message : String(err)
+			log(`#${id} ✗ error: ${message.split("\n")[0] ?? message}`)
+			send(ws, { type: "error", message })
+		}
+	} finally {
+		// Catapult the temp output + any decoded input images to the bin.
+		for (const f of [file, ...tmpImages]) await unlink(f).catch(() => {})
+	}
+}
+
+const DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+)?;base64,(.*)$/is
+const MIME_EXT: Record<string, string> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/jpg": "jpg",
+	"image/webp": "webp",
+	"image/gif": "gif",
+}
+
+/**
+ * Turn the request's `image` field into server-side file paths. A `data:image/…;base64,…`
+ * URL (what a browser produces) is decoded to a temp file; any other string is treated as an
+ * existing path. Returns the paths plus the temp files to delete afterwards.
+ */
+async function materializeImages(
+	image: string | string[] | undefined,
+	tmpDir: string,
+): Promise<{ paths: string[]; temp: string[] }> {
+	if (image === undefined) return { paths: [], temp: [] }
+	const list = Array.isArray(image) ? image : [image]
+	const paths: string[] = []
+	const temp: string[] = []
+	for (const item of list) {
+		const m = DATA_URL_RE.exec(item)
+		if (m) {
+			const ext = MIME_EXT[m[1] ?? ""] ?? "png"
+			const file = join(tmpDir, `dyfuzor-img-${crypto.randomUUID()}.${ext}`)
+			await writeFile(file, Buffer.from(m[2] ?? "", "base64"))
+			paths.push(file)
+			temp.push(file)
+		} else {
+			paths.push(item)
+		}
+	}
+	return { paths, temp }
+}
+
+async function handleComplete(
+	ws: ServerWebSocket<WsData>,
+	req: CompleteRequest,
+	opts: ServeOptions,
+	log: Logger,
+	id: number,
+	signal: AbortSignal,
+	hub: BrowserAgentHub,
+): Promise<void> {
+	log(`#${id} ▶ completing…`)
+	const { paths, temp } = await materializeImages(req.image, opts.tmpDir ?? tmpdir())
+	try {
+		// `browser` is proxied to a connected Tampermonkey agent instead of a local llama model.
+		if (req.model === "browser") {
+			const text = await hub.complete(req.prompt, req.schema, signal)
+			const json = req.schema !== undefined ? extractJson(text) : undefined
+			send(ws, { type: "completion", text, json: json ?? null, tokens: undefined })
+			log(`#${id} ✓ completion (browser) — ${text.length} chars`)
+			return
+		}
+		const o: CompleteOptions = { model: req.model, prompt: req.prompt, signal }
+		if (req.schema !== undefined) o.schema = req.schema
+		if (req.grammar !== undefined) o.grammar = req.grammar
+		if (paths.length) o.image = paths
+		if (req.system !== undefined) o.system = req.system
+		if (req.maxTokens !== undefined) o.maxTokens = req.maxTokens
+		if (req.temperature !== undefined) o.temperature = req.temperature
+		if (req.seed !== undefined) o.seed = req.seed
+		if (opts.config) o.config = opts.config
+		if (req.verbose) o.onLog = (line) => send(ws, { type: "log", line })
+
+		const result = await complete(o)
+		send(ws, {
+			type: "completion",
+			text: result.text,
+			json: result.json ?? null,
+			tokens: result.tokens,
+		})
+		log(`#${id} ✓ completion — ${result.tokens ?? "?"} tokens, ${result.text.length} chars`)
+	} catch (err) {
+		if (signal.aborted) {
+			log(`#${id} ⊘ aborted`)
+			try {
+				send(ws, { type: "error", message: "aborted" })
+			} catch {}
+		} else {
+			const message = err instanceof Error ? err.message : String(err)
+			log(`#${id} ✗ error: ${message.split("\n")[0] ?? message}`)
+			send(ws, { type: "error", message })
+		}
+	} finally {
+		for (const f of temp) await unlink(f).catch(() => {})
+	}
+}
+
+function parseRequest(raw: string | Buffer): ClientRequest | { error: string } {
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(typeof raw === "string" ? raw : raw.toString())
+	} catch {
+		return { error: "invalid JSON" }
+	}
+	// The arktype protocol schema IS the validator (single source of truth, src/protocol.ts).
+	const out = ClientRequest(parsed)
+	if (out instanceof ArkErrors) return { error: out.summary }
+	return out
+}
+
+function armClipboard(options: ServeOptions, log: Logger): void {
+	if (!options.clipboard) return
+	const clip: ClipboardOptions =
+		typeof options.clipboard === "object" ? { ...options.clipboard } : {}
+	if (clip.config === undefined && options.config) clip.config = options.config
+	if (clip.tmpDir === undefined && options.tmpDir !== undefined) clip.tmpDir = options.tmpDir
+	if (clip.onEvent === undefined) {
+		clip.onEvent = (event) => {
+			if (event.type === "match") log(`clipboard ← ${promptSummary(event.prompt)}`)
+			else if (event.type === "done") log(`clipboard ✓ copied image (${event.totalSec}s)`)
+			else log(`clipboard ✗ ${event.message.split("\n")[0] ?? event.message}`)
+		}
+	}
+	startClipboardWatcher(clip)
+	log('clipboard watcher armed — copy "dyfuzor://your prompt" to generate')
+}
+
+function armMatrix(options: ServeOptions, log: Logger): void {
+	if (!options.matrix) return
+	const bot: MatrixOptions = typeof options.matrix === "object" ? { ...options.matrix } : {}
+	if (bot.config === undefined && options.config) bot.config = options.config
+	if (bot.tmpDir === undefined && options.tmpDir !== undefined) bot.tmpDir = options.tmpDir
+	if (!hasMatrixCreds(bot)) {
+		log("matrix: no credentials found — bot not started (see matrix-credentials.json)")
+		return
+	}
+	if (bot.onEvent === undefined) {
+		bot.onEvent = (e) => {
+			if (e.type === "ready") log(`matrix ready as ${e.userId} — listening for "!dyfuzor …"`)
+			else if (e.type === "match") log(`matrix ${e.roomId} ← "${e.prompt}"`)
+			else if (e.type === "done") log(`matrix ${e.roomId} ✓ image posted (${e.totalSec}s)`)
+			else log(`matrix ${e.roomId} ✗ ${e.message.split("\n")[0]}`)
+		}
+	}
+	startMatrixBot(bot).catch((err) =>
+		log(`matrix ✗ ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`),
+	)
+}
+
+/** Start the WebSocket image server. Returns the Bun `Server` (call `.stop()` to close). */
+export function startServer(options: ServeOptions = {}): Server<WsData> {
+	const log = createLogger("ws", options.quiet)
+	let requestCounter = 0
+	// One in-flight job per connection; aborting kills its child process (sd-cli / llama).
+	const inflight = new Map<ServerWebSocket<WsData>, AbortController>()
+	// Bridges the `browser` complete-model to a Tampermonkey agent on `/tm-agent`.
+	const hub = new BrowserAgentHub(log)
+
+	const server = Bun.serve<WsData>({
+		port: options.port ?? 8787,
+		...(options.hostname !== undefined ? { hostname: options.hostname } : {}),
+		async fetch(req, server): Promise<Response | undefined> {
+			const path = new URL(req.url).pathname
+			// The Tampermonkey browser agent connects here; everything else is a protocol client.
+			if (path === "/tm-agent") {
+				if (server.upgrade(req, { data: { kind: "agent" } })) return undefined
+				return new Response("expected a websocket", { status: 426 })
+			}
+			if (server.upgrade(req, { data: { kind: "client" } })) return undefined
+			// Otherwise serve the built web panel (single-page app) from `web/dist`.
+			if (path.includes("..")) return new Response("forbidden", { status: 403 })
+			const asset = Bun.file(join(WEB_DIST, path === "/" ? "index.html" : path))
+			if (await asset.exists()) return new Response(asset)
+			const index = Bun.file(join(WEB_DIST, "index.html"))
+			if (await index.exists()) return new Response(index) // SPA fallback
+			return new Response("dyfuzor: run `bun run web:build` to build the web panel", {
+				status: 404,
+			})
+		},
+		websocket: {
+			// Browser clients send images inline as base64 data URLs — allow a generous frame.
+			maxPayloadLength: 64 * 1024 * 1024,
+			open(ws) {
+				if (ws.data.kind === "agent") return // the hub registers it on its `hello`
+				log("client connected")
+			},
+			close(ws) {
+				if (ws.data.kind === "agent") {
+					hub.onClose(ws)
+					return
+				}
+				log("client disconnected")
+				// Client gone (closed tab / changed their mind) → kill its in-flight job.
+				const ac = inflight.get(ws)
+				if (ac && !ac.signal.aborted) ac.abort()
+				inflight.delete(ws)
+			},
+			message(ws, raw) {
+				if (ws.data.kind === "agent") {
+					hub.onMessage(ws, raw)
+					return
+				}
+				const parsed = parseRequest(raw)
+				if ("error" in parsed) {
+					log(`✗ bad request: ${parsed.error}`)
+					send(ws, { type: "error", message: parsed.error })
+					return
+				}
+				if (parsed.type === "abort") {
+					// Explicit "stop everything" — cancel every in-flight + queued job.
+					let n = 0
+					for (const [, ac] of inflight) {
+						if (!ac.signal.aborted) {
+							ac.abort()
+							n++
+						}
+					}
+					inflight.clear()
+					log(`⊘ abort — cancelled ${n} job(s)`)
+					return
+				}
+				const id = ++requestCounter
+				if (options.verbose)
+					log(`#${id} ⋮ raw request:\n${JSON.stringify(redact(parsed), null, 2)}`)
+				// Track an AbortController for this job so a disconnect (`close`) can cancel it.
+				const ac = new AbortController()
+				inflight.set(ws, ac)
+				const clear = () => {
+					if (inflight.get(ws) === ac) inflight.delete(ws)
+				}
+				if (parsed.type === "complete") {
+					const kind = (parsed.schema ?? parsed.grammar) ? " (structured)" : ""
+					log(
+						`#${id} ← complete model=${parsed.model}${kind} prompt=${promptSummary(parsed.prompt)}`,
+					)
+					const job = () => handleComplete(ws, parsed, options, log, id, ac.signal, hub)
+					// `browser` isn't a GPU job — run it outside the GPU queue (can overlap generations).
+					if (parsed.model === "browser") void job().finally(clear)
+					else void enqueue(job).finally(clear)
+					return
+				}
+				const size = `${parsed.width ?? "auto"}×${parsed.height ?? "auto"}`
+				log(
+					`#${id} ← generate model=${parsed.model} ${size} prompt=${promptSummary(parsed.prompt)}`,
+				)
+				void enqueue(() => handleGenerate(ws, parsed, options, log, id, ac.signal)).finally(clear)
+			},
+		},
+	})
+
+	log(`listening on ws://localhost:${server.port}`)
+	armClipboard(options, log)
+	armMatrix(options, log)
+	return server
+}
+
+if (import.meta.main) {
+	const port = Number(process.env["DYFUZOR_PORT"] ?? 8787)
+	const clipboard = process.env["DYFUZOR_CLIPBOARD"] !== "0"
+	const matrix = process.env["DYFUZOR_MATRIX"] !== "0"
+	// `-vv` (or DYFUZOR_VERBOSE=1) also dumps full incoming requests.
+	const verbose = process.argv.includes("-vv") || process.env["DYFUZOR_VERBOSE"] === "1"
+	startServer({ port, clipboard, matrix, verbose })
+}

@@ -1,4 +1,4 @@
-import type { Prompt } from "./schema.ts"
+import type { Prompt } from "../schema/ideogram.ts"
 
 /**
  * Typed builders for Ideogram-4 prompts. Types are derived from the arktype

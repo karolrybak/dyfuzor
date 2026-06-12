@@ -1,5 +1,5 @@
 {
-	"name": "dyfuzor-web",
+	"name": "dyfuzor-panel",
 	"private": true,
 	"type": "module",
 	"scripts": {
