@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# vite
+.vite/
+*.local
+
+# generated images (keep curated assets)
+*.png
+!assets/**/*.png
+
+# logs
+*.log
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

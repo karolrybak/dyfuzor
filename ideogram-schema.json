@@ -1,0 +1,133 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"type": "object",
+	"properties": {
+		"high_level_description": {
+			"type": "string",
+			"description": "A 1-2 sentence summary of the entire scene. Strongly recommended."
+		},
+		"style_description": {
+			"type": "object",
+			"description": "Defines the visual style, lighting, medium, and global color palette. If present, aesthetics, lighting, and medium are required, along with exactly one of photo or art_style.",
+			"properties": {
+				"aesthetics": {
+					"type": "string",
+					"description": "Defines the general aesthetics of the image (e.g., 'cinematic', 'minimalist', 'gothic')."
+				},
+				"lighting": {
+					"type": "string",
+					"description": "Describes the lighting setup (e.g., 'soft natural light', 'studio portrait lighting', 'neon cyberpunk glow')."
+				},
+				"photo": {
+					"type": "string",
+					"description": "Photography-specific parameters if the medium is a photo (e.g., 'shot on 35mm lens, shallow depth of field'). Use this OR art_style, not both."
+				},
+				"medium": {
+					"type": "string",
+					"description": "The artistic medium of the output (e.g., 'photograph', '3D render', 'oil painting', 'vector illustration')."
+				},
+				"art_style": {
+					"type": "string",
+					"description": "Specific art style directions for non-photographic prompts (e.g., 'retro 80s anime', 'cyberpunk baroque', 'vaporwave'). Use this OR photo, not both."
+				},
+				"color_palette": {
+					"type": "array",
+					"description": "Global color palette containing up to 16 hex color codes. Use uppercase hex values (e.g., '#FF0000').",
+					"items": {
+						"type": "string",
+						"pattern": "^#[0-9A-F]{6}$"
+					},
+					"maxItems": 16
+				}
+			},
+			"required": ["aesthetics", "lighting", "medium"],
+			"oneOf": [
+				{
+					"required": ["photo"],
+					"not": { "required": ["art_style"] }
+				},
+				{
+					"required": ["art_style"],
+					"not": { "required": ["photo"] }
+				}
+			],
+			"propertyOrdering": [
+				"aesthetics",
+				"lighting",
+				"photo",
+				"medium",
+				"art_style",
+				"color_palette"
+			]
+		},
+		"compositional_deconstruction": {
+			"type": "object",
+			"description": "The structural layout and breakdown of the canvas. Required.",
+			"properties": {
+				"background": {
+					"type": "string",
+					"description": "Detailed description of the background scene behind the main elements."
+				},
+				"elements": {
+					"type": "array",
+					"description": "List of all visual objects and typography text elements to render on top of the background.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"type": {
+								"type": "string",
+								"description": "Set to 'obj' for standard visual elements or 'text' for typography/words that the model should literally render onto the image.",
+								"enum": ["obj", "text"]
+							},
+							"bbox": {
+								"type": "array",
+								"description": "Bounding box coordinates in strictly [y_min, x_min, y_max, x_max] format on a 0 to 1000 grid (where [0,0] is top-left and [1000,1000] is bottom-right).",
+								"items": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 1000
+								},
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"text": {
+								"type": "string",
+								"description": "The exact literal text characters to be rendered on the image. Required only when type is 'text'."
+							},
+							"desc": {
+								"type": "string",
+								"description": "Detailed visual description of the element (e.g., its appearance, colors, or how the text should be stylized/positioned)."
+							},
+							"color_palette": {
+								"type": "array",
+								"description": "Local color palette for this specific element, supporting up to 5 uppercase hex color codes.",
+								"items": {
+									"type": "string",
+									"pattern": "^#[0-9A-F]{6}$"
+								},
+								"maxItems": 5
+							}
+						},
+						"required": ["type", "desc"],
+						"dependencies": {
+							"text": {
+								"properties": {
+									"type": { "const": "text" }
+								}
+							}
+						},
+						"propertyOrdering": ["type", "bbox", "text", "desc", "color_palette"]
+					}
+				}
+			},
+			"required": ["background", "elements"],
+			"propertyOrdering": ["background", "elements"]
+		}
+	},
+	"required": ["compositional_deconstruction"],
+	"propertyOrdering": [
+		"high_level_description",
+		"style_description",
+		"compositional_deconstruction"
+	]
+}
