@@ -17,7 +17,7 @@ interface TaskDef {
 const TASKS: Record<Task, TaskDef> = {
 	generate: {
 		label: "generate · text → image",
-		models: ["klein-4b", "ideogram4-q4", "ideogram4-q8"],
+		models: ["klein-4b", "ideogram4-q4", "ideogram4-q8", "wai-anima"],
 		image: false,
 		output: "image",
 		schema: false,

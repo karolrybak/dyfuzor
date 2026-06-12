@@ -124,4 +124,21 @@ export const models: Record<ModelId, ModelDef> = {
 			offloadToCpu: true,
 		},
 	},
+	"wai-anima": {
+		id: "wai-anima",
+		promptKind: "text",
+		description:
+			"WAI-Anima (Anima arch) — anime text-to-image; Qwen3-0.6B encoder + Qwen-Image VAE",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/wai-anima/waiANIMA_pw3.safetensors`,
+			llm: `${cfg.modelsDir}/wai-anima/qwen_3_06b_base.safetensors`,
+			vae: `${cfg.modelsDir}/wai-anima/qwen_image_vae.safetensors`,
+		}),
+		defaults: {
+			steps: 20,
+			cfgScale: 5.0,
+			diffusionFlashAttn: false,
+			offloadToCpu: true,
+		},
+	},
 }
