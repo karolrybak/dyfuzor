@@ -38,7 +38,7 @@ const TASKS: Record<Task, TaskDef> = {
 	},
 	complete: {
 		label: "complete · text → JSON",
-		models: ["qwen3.5-4b", "qwen3.5-2b", "qwen3.5-9b", "qwen2.5-coder-7b", "browser"],
+		models: ["qwen3.5-4b", "qwen3.5-2b", "qwen3.5-9b", "qwen2.5-coder-7b", "gemma4-12b", "browser"],
 		image: false,
 		output: "text",
 		schema: true,

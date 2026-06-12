@@ -19,6 +19,7 @@ export const llamaModelIds = [
 	"qwen3.5-4b",
 	"qwen3.5-9b",
 	"qwen2.5-coder-7b",
+	"gemma4-12b",
 	"qwen3-vl-8b",
 ] as const
 export type LlamaModelId = (typeof llamaModelIds)[number]
@@ -39,6 +40,8 @@ export interface LlamaModelDef {
 	resolveFile: (cfg: LlamaConfig) => string
 	/** Vision models: resolves the multimodal projector (mmproj) GGUF; enables image input. */
 	mmproj?: (cfg: LlamaConfig) => string
+	/** Force `--jinja` — the model ships a custom chat template the C++ parser can't apply (Gemma). */
+	needsJinja?: boolean
 	defaults: LlamaModelDefaults
 }
 
@@ -68,6 +71,16 @@ export const llamaModels: Record<LlamaModelId, LlamaModelDef> = {
 		description: "Qwen2.5-Coder-7B (Q5) — code / strict JSON",
 		resolveFile: (cfg) => `${cfg.modelsDir}/qwen2.5/qwen2.5-coder-7b-instruct-q5_k_m.gguf`,
 		defaults: baseDefaults,
+	},
+	"gemma4-12b": {
+		id: "gemma4-12b",
+		description:
+			"Gemma-4-12B-it (Q4, uncensored) — strong general chat; emits a thought channel (--jinja)",
+		resolveFile: (cfg) =>
+			`${cfg.modelsDir}/gemma4/gemma-4-12B-it-qat-q4_0-uncensored-heretic-Q4_0.gguf`,
+		needsJinja: true,
+		// 12B Q4 (~7 GB) + KV cache must fit 12 GB; pin context like the VL model.
+		defaults: { ...baseDefaults, ctxSize: 4096 },
 	},
 	"qwen3-vl-8b": {
 		id: "qwen3-vl-8b",

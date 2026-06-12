@@ -79,14 +79,17 @@ function tail(text: string, lines: number): string {
 
 /**
  * Strip llama.cpp's terminal markers (`[end of text]`, the `> EOF by user` trailer) and any
- * `<think>…</think>` reasoning block — these are one-shot calls, so we only want the answer.
- * (Qwen3 models emit an empty `<think></think>` by default; this drops it.)
+ * reasoning block — these are one-shot calls, so we only want the answer.
+ * - Qwen3 models emit an empty `<think></think>` by default; this drops it.
+ * - Gemma-4 (heretic) emits a thought channel `<|channel>thought … <channel|>answer`; keep only
+ *   what follows the closing `<channel|>` marker.
  */
 function cleanOutput(stdout: string): string {
 	return stdout
 		.replace(/\n>\s*EOF by user[\s\S]*$/i, "")
 		.replace(/\s*\[end of text\]\s*$/i, "")
 		.replace(/<think>[\s\S]*?<\/think>/gi, "")
+		.replace(/<\|channel>[\s\S]*?<channel\|>/gi, "")
 		.trim()
 }
 
@@ -170,6 +173,8 @@ export async function complete(options: CompleteOptions): Promise<CompleteResult
 	}
 	// `llama-completion` echoes the prompt unless suppressed; `llama-mtmd-cli` doesn't take these.
 	if (!isVision) argv.push("--no-display-prompt", "-st")
+	// Gemma's chat template isn't supported by the C++ parser — use the GGUF's embedded jinja one.
+	if (def.needsJinja) argv.push("--jinja")
 	argv.push(
 		"-ngl",
 		String(options.gpuLayers ?? d.gpuLayers),

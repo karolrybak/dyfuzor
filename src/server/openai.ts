@@ -183,13 +183,18 @@ function toMessage(
 	return { message: { role: "assistant", content: text }, finish: "stop" }
 }
 
-/** Live filter for token streaming: drop `<think>` blocks (even unclosed) and trailing markers. */
+/**
+ * Live filter for token streaming: drop reasoning blocks (even unclosed) and trailing markers.
+ * Handles both Qwen's `<think>…</think>` and Gemma's `<|channel>thought…<channel|>answer`.
+ */
 function streamClean(full: string): string {
 	let s = full
 		.replace(/\n>\s*EOF by user[\s\S]*$/i, "")
 		.replace(/\s*\[end of text\]\s*$/i, "")
 		.replace(/<think>[\s\S]*?<\/think>/gi, "")
-	const open = s.search(/<think>/i)
+		.replace(/<\|channel>[\s\S]*?<channel\|>/gi, "")
+	// An unclosed reasoning block is in progress — suppress everything from its opener.
+	const open = s.search(/<think>|<\|channel>/i)
 	if (open !== -1) s = s.slice(0, open)
 	return s
 }
