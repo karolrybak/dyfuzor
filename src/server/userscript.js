@@ -92,10 +92,31 @@
 
 	let pendingRequestId = null
 
+	// Deep-compact the AI Studio payload (drop null/empty) — the navigation below relies on it.
+	const cleanJson = (value) => {
+		if (value === null || value === undefined) return undefined
+		if (typeof value === "string") return value.trim() || undefined
+		if (Array.isArray(value)) {
+			const cleaned = value.map(cleanJson).filter((item) => item !== undefined)
+			return cleaned.length ? cleaned : undefined
+		}
+		if (typeof value === "object") {
+			const result = {}
+			for (const [key, val] of Object.entries(value)) {
+				const c = cleanJson(val)
+				if (c !== undefined) result[key] = c
+			}
+			return Object.keys(result).length ? result : undefined
+		}
+		return value
+	}
+
 	const captureModelText = (data) => {
 		if (!Array.isArray(data)) return null
 		const normalized = Array.isArray(data[0]) ? data[0] : data
-		const messages = normalized.at(-1)?.[0]
+		const cleaned = cleanJson(normalized)
+		if (!Array.isArray(cleaned) || !cleaned.length) return null
+		const messages = cleaned.at(-1)?.[0]
 		if (!Array.isArray(messages)) return null
 		let last = null
 		for (const item of messages) {

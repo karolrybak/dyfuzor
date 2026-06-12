@@ -72,6 +72,15 @@ server + triggers + infra. `src/index.ts` is the barrel (public API; external
   a swappable `match(body)=>prompt|null`. Its very chatty internal logging (sync, rust-crypto)
   is silenced via a `quietLogger` passed to `createClient` (errors kept) — only our
   ready/match/done/error lines show.
+- `server/openai.ts` — **OpenAI Chat Completions compat**: `POST /v1/chat/completions` +
+  `GET /v1/models` (HTTP routes in the Bun `fetch`). **Streaming** (`stream:true` → SSE): real
+  token-by-token for plain content (llama, via `onToken` + a live `<think>`/marker filter),
+  buffered-then-chunked for tool-calls and `browser`. `messages` flattened to a
+  prompt (system→`-sys`), `response_format`/`tools` → a JSON-schema constraint, reply reshaped
+  to OpenAI form. **Tool calling** for every model incl. `browser` (it's just a schema): forced
+  (`tool_choice:{function}`) / required → grammar-constrained; auto → tool specs in the prompt,
+  best-effort parse. `runComplete()` in websocket.ts routes browser↔llama; HTTP-client disconnect
+  (`req.signal`) aborts the job.
 - `server/browser-agent.ts` — `BrowserAgentHub`: bridges the **`browser`** complete-model to a
   Tampermonkey userscript on the **`/tm-agent`** WS. One agent, one request at a time. The link
   is flaky, so liveness = the script's ~1 s heartbeat: pings stop (> `STALE_MS`=3.5 s) ⇒ agent

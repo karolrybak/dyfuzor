@@ -5,6 +5,7 @@ import { ArkErrors } from "arktype"
 import type { Server, ServerWebSocket } from "bun"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
 import type { IdeogramPrompt } from "../ai/ideogram.ts"
+import type { LlamaModelId } from "../ai/llama-models.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
 import {
@@ -15,6 +16,7 @@ import {
 } from "../schema/websocket.ts"
 import { BrowserAgentHub } from "./browser-agent.ts"
 import { type ClipboardOptions, startClipboardWatcher } from "./clipboard.ts"
+import { type Runner, handleChatCompletion, listModels } from "./openai.ts"
 import { type Logger, createLogger } from "./log.ts"
 import { type MatrixOptions, hasMatrixCreds, startMatrixBot } from "./matrix.ts"
 import { enqueue } from "./queue.ts"
@@ -242,6 +244,28 @@ async function handleComplete(
 	}
 }
 
+/** Run a completion (browser agent or local llama) — shared by the OpenAI HTTP endpoint. */
+async function runComplete(
+	a: Parameters<Runner>[0],
+	hub: BrowserAgentHub,
+	opts: ServeOptions,
+): Promise<{ text: string; json: unknown; tokens: number | undefined }> {
+	if (a.model === "browser") {
+		const text = await hub.complete(a.prompt, a.schema, a.signal)
+		return { text, json: a.schema ? extractJson(text) : undefined, tokens: undefined }
+	}
+	const co: CompleteOptions = { model: a.model as LlamaModelId, prompt: a.prompt, signal: a.signal }
+	if (a.schema) co.schema = a.schema
+	if (a.onToken) co.onToken = a.onToken
+	if (a.system) co.system = a.system
+	if (a.temperature !== undefined) co.temperature = a.temperature
+	if (a.maxTokens !== undefined) co.maxTokens = a.maxTokens
+	if (a.seed !== undefined) co.seed = a.seed
+	if (opts.config) co.config = opts.config
+	const r = await complete(co) // throws on an unknown model id → surfaced as an API error
+	return { text: r.text, json: r.json, tokens: r.tokens }
+}
+
 function parseRequest(raw: string | Buffer): ClientRequest | { error: string } {
 	let parsed: unknown
 	try {
@@ -313,6 +337,11 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 				if (server.upgrade(req, { data: { kind: "agent" } })) return undefined
 				return new Response("expected a websocket", { status: 426 })
 			}
+			// OpenAI-compatible HTTP API.
+			if (path === "/v1/chat/completions" && req.method === "POST") {
+				return handleChatCompletion(req, (a) => runComplete(a, hub, options))
+			}
+			if (path === "/v1/models" && req.method === "GET") return listModels()
 			if (server.upgrade(req, { data: { kind: "client" } })) return undefined
 			// Otherwise serve the built web panel (single-page app) from `web/dist`.
 			if (path.includes("..")) return new Response("forbidden", { status: 403 })

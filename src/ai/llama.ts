@@ -36,6 +36,8 @@ export interface CompleteOptions {
 	config?: Partial<LlamaConfig>
 	/** Receives raw log chunks as the process runs. */
 	onLog?: (chunk: string) => void
+	/** Receives generated-text chunks (stdout only) as they stream — for SSE. */
+	onToken?: (chunk: string) => void
 	/** Abort the run (kills the child process). */
 	signal?: AbortSignal
 }
@@ -189,7 +191,10 @@ export async function complete(options: CompleteOptions): Promise<CompleteResult
 
 	const [stderr, stdout] = await Promise.all([
 		pump(proc.stderr, options.onLog),
-		pump(proc.stdout, options.onLog),
+		pump(proc.stdout, (c) => {
+			options.onLog?.(c)
+			options.onToken?.(c)
+		}),
 	])
 	const log = stderr + stdout
 	const exitCode = await proc.exited
