@@ -25,6 +25,7 @@ export function Panel() {
 	const [seed, setSeed] = useState("")
 	const [steps, setSteps] = useState("")
 	const [cfg, setCfg] = useState("")
+	const [strength, setStrength] = useState(0.6)
 	const [schema, setSchema] = useState("")
 	const [maxTokens, setMaxTokens] = useState(512)
 	const [image, setImage] = useState<string | null>(null)
@@ -84,13 +85,14 @@ export function Panel() {
 			def.output === "image"
 				? { type: "generate", model, prompt }
 				: { type: "complete", model, prompt }
-		// Only plain text-to-image takes an explicit size; edit derives it from the reference image.
-		if (def.id === "generate") {
+		// txt2img / img2img take an explicit size; edit derives it from the reference image.
+		if (def.supportsSize) {
 			req.width = width
 			req.height = height
 		}
-		if (def.id === "edit" && image) req.refImages = image
-		if (def.id === "vision" && image) req.image = image
+		// The input image goes to the field the task declares (refImages / initImage / image).
+		if (def.imageField && image) req[def.imageField] = image
+		if (def.supportsStrength) req.strength = strength
 		if (def.supportsLoras && loras.length) req.loras = loras
 		// Optional per-generation overrides (blank → server uses the model default).
 		if (def.output === "image") {
@@ -102,7 +104,22 @@ export function Panel() {
 		if (def.supportsSchema && schema.trim()) req.schema = schema.trim()
 		if (def.output === "text") req.maxTokens = maxTokens
 		return req as unknown as ClientRequest
-	}, [def, model, prompt, width, height, image, loras, seed, steps, cfg, negative, schema, maxTokens])
+	}, [
+		def,
+		model,
+		prompt,
+		width,
+		height,
+		image,
+		strength,
+		loras,
+		seed,
+		steps,
+		cfg,
+		negative,
+		schema,
+		maxTokens,
+	])
 
 	const run = useCallback(async () => {
 		if (!def) return
@@ -166,7 +183,7 @@ export function Panel() {
 				</label>
 			</div>
 
-			{def.id === "generate" && (
+			{def.supportsSize && (
 				<div className="dims">
 					<div className="dim-inputs">
 						<label>
@@ -248,6 +265,22 @@ export function Panel() {
 						onChange={(e) => void loadImage(e.target.files?.[0])}
 					/>
 				</div>
+			)}
+
+			{def.supportsStrength && (
+				<label className="strength">
+					<span>strength</span>
+					<input
+						type="range"
+						min={0.1}
+						max={1}
+						step={0.05}
+						value={strength}
+						onChange={(e) => setStrength(Number(e.target.value))}
+					/>
+					<span className="strength-val">{strength.toFixed(2)}</span>
+					<span className="strength-hint">{strength < 0.5 ? "stay close" : "more change"}</span>
+				</label>
 			)}
 
 			<textarea

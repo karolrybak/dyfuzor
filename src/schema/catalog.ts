@@ -6,7 +6,7 @@ import type { LoraEntry } from "../ai/lora-types.ts"
  * and browser clients can import them. See `buildCatalog` for how they're populated.
  */
 
-export type TaskId = "generate" | "edit" | "vision" | "complete"
+export type TaskId = "generate" | "edit" | "img2img" | "vision" | "complete"
 
 /** One selectable model within a task. Image-only and llama-only fields are filled as relevant. */
 export interface CatalogModel {
@@ -31,6 +31,12 @@ export interface CatalogTask {
 	supportsSchema: boolean
 	/** Accepts LoRAs (sd.cpp image tasks). */
 	supportsLoras: boolean
+	/** Takes an explicit output size (txt2img / img2img); edit derives it from the input image. */
+	supportsSize: boolean
+	/** Takes a denoise `strength` (img2img only). */
+	supportsStrength: boolean
+	/** How the input image is sent: reference (`refImages`) for edit, init (`initImage`) for img2img. */
+	imageField?: "refImages" | "initImage" | "image"
 	models: CatalogModel[]
 }
 

@@ -20,14 +20,30 @@ const TASK_META: Record<TaskId, Omit<CatalogTask, "models">> = {
 		needsImage: false,
 		supportsSchema: false,
 		supportsLoras: true,
+		supportsSize: true,
+		supportsStrength: false,
 	},
 	edit: {
 		id: "edit",
-		label: "edit · image + text → image",
+		label: "edit · ref image + text → image",
 		output: "image",
 		needsImage: true,
 		supportsSchema: false,
 		supportsLoras: true,
+		supportsSize: false,
+		supportsStrength: false,
+		imageField: "refImages",
+	},
+	img2img: {
+		id: "img2img",
+		label: "img2img · image + strength → image",
+		output: "image",
+		needsImage: true,
+		supportsSchema: false,
+		supportsLoras: true,
+		supportsSize: true,
+		supportsStrength: true,
+		imageField: "initImage",
 	},
 	vision: {
 		id: "vision",
@@ -36,6 +52,9 @@ const TASK_META: Record<TaskId, Omit<CatalogTask, "models">> = {
 		needsImage: true,
 		supportsSchema: true,
 		supportsLoras: false,
+		supportsSize: false,
+		supportsStrength: false,
+		imageField: "image",
 	},
 	complete: {
 		id: "complete",
@@ -44,6 +63,8 @@ const TASK_META: Record<TaskId, Omit<CatalogTask, "models">> = {
 		needsImage: false,
 		supportsSchema: true,
 		supportsLoras: false,
+		supportsSize: false,
+		supportsStrength: false,
 	},
 }
 
@@ -60,8 +81,11 @@ function imageModel(id: ModelId): CatalogModel {
  */
 export async function buildCatalog(config?: Partial<DyfuzorConfig>): Promise<Catalog> {
 	const imageIds = modelIds as readonly ModelId[]
-	const generate = imageIds.filter((id) => models[id].task === "generate")
-	const edit = imageIds.filter((id) => models[id].task === "edit")
+	const withMode = (mode: "generate" | "edit" | "img2img") =>
+		imageIds.filter((id) => models[id].modes.includes(mode))
+	const generate = withMode("generate")
+	const edit = withMode("edit")
+	const img2img = withMode("img2img")
 
 	const llamaIds = Object.keys(llamaModels) as (keyof typeof llamaModels)[]
 	const visionModels: CatalogModel[] = []
@@ -86,14 +110,15 @@ export async function buildCatalog(config?: Partial<DyfuzorConfig>): Promise<Cat
 	const tasks: CatalogTask[] = [
 		{ ...TASK_META.generate, models: generate.map(imageModel) },
 		{ ...TASK_META.edit, models: edit.map(imageModel) },
+		{ ...TASK_META.img2img, models: img2img.map(imageModel) },
 		{ ...TASK_META.vision, models: visionModels },
 		{ ...TASK_META.complete, models: completeModels },
-	]
+	].filter((t) => t.output === "text" || t.models.length > 0) // hide empty image tasks
 
-	// LoRAs for every image model (generate + edit), keyed by model id.
+	// LoRAs for every image model, keyed by model id.
 	const loras: Record<string, LoraEntry[]> = {}
 	await Promise.all(
-		[...generate, ...edit].map(async (id) => {
+		[...new Set([...generate, ...edit, ...img2img])].map(async (id) => {
 			loras[id] = await listLoras(id, config)
 		}),
 	)

@@ -253,6 +253,29 @@ body {
 	border-radius: 6px;
 }
 
+.strength {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+	color: #495057;
+}
+
+.strength input[type="range"] {
+	flex: 1;
+}
+
+.strength-val {
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+}
+
+.strength-hint {
+	font-size: 11px;
+	color: #adb5bd;
+	min-width: 80px;
+}
+
 .drop {
 	border: 2px dashed #ced4da;
 	border-radius: 8px;

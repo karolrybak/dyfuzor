@@ -1,4 +1,4 @@
-import type { ModelId } from "./types.ts"
+import type { ImageMode, ModelId } from "./types.ts"
 
 /** Locations the library needs. Override per call via `GenerateOptions.config`. */
 export interface DyfuzorConfig {
@@ -40,8 +40,8 @@ export interface ModelDefaults {
 
 export interface ModelDef {
 	id: ModelId
-	/** Which panel task this model serves: plain text-to-image, or reference-image editing. */
-	task: "generate" | "edit"
+	/** Image-input modes this model serves (txt2img / ref-edit / img2img) — may be several. */
+	modes: readonly ImageMode[]
 	/** `text` models take a plain string; `json` models take an Ideogram object. */
 	promptKind: "text" | "json"
 	description: string
@@ -61,7 +61,7 @@ function flux2Vae(cfg: DyfuzorConfig): string {
 export const models: Record<ModelId, ModelDef> = {
 	"klein-4b": {
 		id: "klein-4b",
-		task: "generate",
+		modes: ["generate"],
 		promptKind: "text",
 		description: "FLUX.2-klein-4B (Q8) — fast text-to-image, plain text prompt",
 		resolveFiles: (cfg) => ({
@@ -80,7 +80,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"klein-4b-base": {
 		id: "klein-4b-base",
-		task: "generate",
+		modes: ["generate", "edit", "img2img"],
 		promptKind: "text",
 		description:
 			"FLUX.2-klein-4B base (Q8) — non-distilled: better LoRA fidelity, needs ~28 steps + guidance",
@@ -102,7 +102,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"klein-9b": {
 		id: "klein-9b",
-		task: "generate",
+		modes: ["generate"],
 		promptKind: "text",
 		description: "FLUX.2-klein-9B (Q4_K_M) — larger klein, sharper detail; slower, tighter VRAM",
 		resolveFiles: (cfg) => ({
@@ -122,7 +122,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"klein-9b-base": {
 		id: "klein-9b-base",
-		task: "generate",
+		modes: ["generate", "edit", "img2img"],
 		promptKind: "text",
 		description:
 			"FLUX.2-klein-9B base (Q4_K_M) — highest quality / best LoRA fidelity; classic CFG, ~28 steps",
@@ -145,7 +145,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"ideogram4-q8": {
 		id: "ideogram4-q8",
-		task: "generate",
+		modes: ["generate"],
 		promptKind: "json",
 		description: "Ideogram-4 (Q8) — high quality, JSON prompt, ~3:47 @ 1024²",
 		resolveFiles: (cfg) => ({
@@ -165,7 +165,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"ideogram4-q4": {
 		id: "ideogram4-q4",
-		task: "generate",
+		modes: ["generate"],
 		promptKind: "json",
 		description: "Ideogram-4 (Q4) — ~2× faster than Q8, slightly softer detail",
 		resolveFiles: (cfg) => ({
@@ -185,7 +185,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"flux-kontext": {
 		id: "flux-kontext",
-		task: "edit",
+		modes: ["edit"],
 		promptKind: "text",
 		description:
 			"FLUX.1-Kontext-dev (Q4) — image edit: reference image + text prompt → edited image",
@@ -207,7 +207,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"wai-anima": {
 		id: "wai-anima",
-		task: "generate",
+		modes: ["generate"],
 		promptKind: "text",
 		description:
 			"WAI-Anima (Anima arch) — anime text-to-image; Qwen3-0.6B encoder + Qwen-Image VAE",

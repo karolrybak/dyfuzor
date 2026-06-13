@@ -10,3 +10,11 @@ export const modelIds = [
 	"wai-anima",
 ] as const
 export type ModelId = (typeof modelIds)[number]
+
+/**
+ * Image-input modes a model can serve (it may serve several):
+ * - `generate` — text → image (txt2img)
+ * - `edit`     — reference image (`-r`) + prompt → image (FLUX.2 ref / Kontext)
+ * - `img2img`  — init image + denoise `strength` + prompt → image
+ */
+export type ImageMode = "generate" | "edit" | "img2img"
