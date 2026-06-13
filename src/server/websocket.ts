@@ -6,6 +6,7 @@ import type { Server, ServerWebSocket } from "bun"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
 import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
+import { buildCatalog } from "../ai/catalog.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
 import { importFromCivitai, listLoras } from "../ai/lora.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
@@ -413,6 +414,12 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 			if (path.startsWith("/v1/")) {
 				log(`http ${req.method} ${rawPath} → 404 (no such API route)`)
 				return apiError(`no such route: ${path}`, 404, "not_found")
+			}
+			// Capability catalog: task → models + installed LoRAs (a client builds selectors from this).
+			if (path === "/catalog") {
+				if (req.method !== "GET") return apiError(`use GET for /catalog (got ${req.method})`, 405)
+				log(`http ${req.method} ${rawPath}`)
+				return Response.json(await buildCatalog(options.config))
 			}
 			// LoRA management: list a model's LoRAs, or import one from Civitai.
 			if (path === "/loras" || path === "/loras/import") {

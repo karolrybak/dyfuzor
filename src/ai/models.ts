@@ -40,6 +40,8 @@ export interface ModelDefaults {
 
 export interface ModelDef {
 	id: ModelId
+	/** Which panel task this model serves: plain text-to-image, or reference-image editing. */
+	task: "generate" | "edit"
 	/** `text` models take a plain string; `json` models take an Ideogram object. */
 	promptKind: "text" | "json"
 	description: string
@@ -59,6 +61,7 @@ function flux2Vae(cfg: DyfuzorConfig): string {
 export const models: Record<ModelId, ModelDef> = {
 	"klein-4b": {
 		id: "klein-4b",
+		task: "generate",
 		promptKind: "text",
 		description: "FLUX.2-klein-4B (Q8) — fast text-to-image, plain text prompt",
 		resolveFiles: (cfg) => ({
@@ -77,6 +80,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"ideogram4-q8": {
 		id: "ideogram4-q8",
+		task: "generate",
 		promptKind: "json",
 		description: "Ideogram-4 (Q8) — high quality, JSON prompt, ~3:47 @ 1024²",
 		resolveFiles: (cfg) => ({
@@ -96,6 +100,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"ideogram4-q4": {
 		id: "ideogram4-q4",
+		task: "generate",
 		promptKind: "json",
 		description: "Ideogram-4 (Q4) — ~2× faster than Q8, slightly softer detail",
 		resolveFiles: (cfg) => ({
@@ -115,6 +120,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"flux-kontext": {
 		id: "flux-kontext",
+		task: "edit",
 		promptKind: "text",
 		description:
 			"FLUX.1-Kontext-dev (Q4) — image edit: reference image + text prompt → edited image",
@@ -136,6 +142,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"wai-anima": {
 		id: "wai-anima",
+		task: "generate",
 		promptKind: "text",
 		description:
 			"WAI-Anima (Anima arch) — anime text-to-image; Qwen3-0.6B encoder + Qwen-Image VAE",
