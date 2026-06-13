@@ -80,7 +80,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"klein-4b-base": {
 		id: "klein-4b-base",
-		modes: ["generate", "edit", "img2img"],
+		modes: ["generate", "edit", "img2img", "inpaint"],
 		promptKind: "text",
 		description:
 			"FLUX.2-klein-4B base (Q8) — non-distilled: better LoRA fidelity, needs ~28 steps + guidance",
@@ -122,7 +122,7 @@ export const models: Record<ModelId, ModelDef> = {
 	},
 	"klein-9b-base": {
 		id: "klein-9b-base",
-		modes: ["generate", "edit", "img2img"],
+		modes: ["generate", "edit", "img2img", "inpaint"],
 		promptKind: "text",
 		description:
 			"FLUX.2-klein-9B base (Q4_K_M) — highest quality / best LoRA fidelity; classic CFG, ~28 steps",

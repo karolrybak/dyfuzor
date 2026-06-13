@@ -16,5 +16,6 @@ export type ModelId = (typeof modelIds)[number]
  * - `generate` — text → image (txt2img)
  * - `edit`     — reference image (`-r`) + prompt → image (FLUX.2 ref / Kontext)
  * - `img2img`  — init image + denoise `strength` + prompt → image
+ * - `inpaint`  — init image + mask (white = repaint) + prompt → image
  */
-export type ImageMode = "generate" | "edit" | "img2img"
+export type ImageMode = "generate" | "edit" | "img2img" | "inpaint"

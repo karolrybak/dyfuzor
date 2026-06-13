@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { CatalogTask } from "../../src/schema/catalog.ts"
 import type { ClientRequest } from "../../src/schema/websocket.ts"
 import { type LoraSel, LoraPicker } from "./LoraPicker.tsx"
+import { MaskPainter } from "./MaskPainter.tsx"
 import { abortAll, fileToDataUrl, runOverWs } from "./ws-client.ts"
 
 // Quick presets; the W/H inputs are freely editable (any multiple of 16, 16–2048).
@@ -29,6 +30,7 @@ export function Panel() {
 	const [schema, setSchema] = useState("")
 	const [maxTokens, setMaxTokens] = useState(512)
 	const [image, setImage] = useState<string | null>(null)
+	const [maskData, setMaskData] = useState<string | null>(null)
 	const [loras, setLoras] = useState<LoraSel[]>([])
 	const [busy, setBusy] = useState(false)
 	const [status, setStatus] = useState("loading catalog…")
@@ -60,13 +62,24 @@ export function Panel() {
 		(id: string) => {
 			setTask(id)
 			setModel(tasks?.find((t) => t.id === id)?.models[0]?.id ?? "")
+			setMaskData(null)
 			setResult(null)
 		},
 		[tasks],
 	)
 
 	const loadImage = useCallback(async (file: Blob | undefined) => {
-		if (file && file.type.startsWith("image/")) setImage(await fileToDataUrl(file))
+		if (!file || !file.type.startsWith("image/")) return
+		const url = await fileToDataUrl(file)
+		setImage(url)
+		setMaskData(null)
+		// Match the output size to the input so img2img / inpaint don't rescale it.
+		const probe = new Image()
+		probe.onload = () => {
+			setWidth(snap16(probe.naturalWidth))
+			setHeight(snap16(probe.naturalHeight))
+		}
+		probe.src = url
 	}, [])
 
 	// Ctrl+V anywhere pastes an image.
@@ -92,6 +105,7 @@ export function Panel() {
 		}
 		// The input image goes to the field the task declares (refImages / initImage / image).
 		if (def.imageField && image) req[def.imageField] = image
+		if (def.needsMask && maskData) req.maskImage = maskData
 		if (def.supportsStrength) req.strength = strength
 		if (def.supportsLoras && loras.length) req.loras = loras
 		// Optional per-generation overrides (blank → server uses the model default).
@@ -111,6 +125,7 @@ export function Panel() {
 		width,
 		height,
 		image,
+		maskData,
 		strength,
 		loras,
 		seed,
@@ -125,6 +140,10 @@ export function Panel() {
 		if (!def) return
 		if (def.needsImage && !image) {
 			setStatus("this task needs an input image")
+			return
+		}
+		if (def.needsMask && !maskData) {
+			setStatus("paint a mask over the area to repaint")
 			return
 		}
 		setBusy(true)
@@ -148,7 +167,7 @@ export function Panel() {
 		} finally {
 			setBusy(false)
 		}
-	}, [def, image, buildRequest])
+	}, [def, image, maskData, buildRequest])
 
 	if (!tasks || !def) {
 		return (
@@ -241,31 +260,42 @@ export function Panel() {
 				</div>
 			)}
 
-			{def.needsImage && (
-				// biome-ignore lint/a11y/noStaticElementInteractions: drop zone is a convenience target
-				<div
-					className="drop"
-					onClick={() => fileRef.current?.click()}
-					onDragOver={(e) => e.preventDefault()}
-					onDrop={(e) => {
-						e.preventDefault()
-						void loadImage(e.dataTransfer.files[0])
-					}}
-				>
-					{image ? (
-						<img src={image} alt="input" />
-					) : (
-						<span>drop · paste · click to add an image</span>
-					)}
-					<input
-						ref={fileRef}
-						type="file"
-						accept="image/*"
-						hidden
-						onChange={(e) => void loadImage(e.target.files?.[0])}
-					/>
-				</div>
-			)}
+			{def.needsImage &&
+				(def.needsMask && image ? (
+					<div className="maskwrap">
+						<MaskPainter image={image} onMask={setMaskData} />
+						<button type="button" className="link" onClick={() => fileRef.current?.click()}>
+							change image
+						</button>
+						<input
+							ref={fileRef}
+							type="file"
+							accept="image/*"
+							hidden
+							onChange={(e) => void loadImage(e.target.files?.[0])}
+						/>
+					</div>
+				) : (
+					// biome-ignore lint/a11y/noStaticElementInteractions: drop zone is a convenience target
+					<div
+						className="drop"
+						onClick={() => fileRef.current?.click()}
+						onDragOver={(e) => e.preventDefault()}
+						onDrop={(e) => {
+							e.preventDefault()
+							void loadImage(e.dataTransfer.files[0])
+						}}
+					>
+						{image ? <img src={image} alt="input" /> : <span>drop · paste · click to add an image</span>}
+						<input
+							ref={fileRef}
+							type="file"
+							accept="image/*"
+							hidden
+							onChange={(e) => void loadImage(e.target.files?.[0])}
+						/>
+					</div>
+				))}
 
 			{def.supportsStrength && (
 				<label className="strength">
