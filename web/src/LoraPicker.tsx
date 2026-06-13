@@ -69,6 +69,29 @@ export function LoraPicker({
 		onChange(value.map((l) => (l.name === name ? { name, weight } : l)))
 	}
 
+	const remove = useCallback(
+		async (name: string) => {
+			if (!confirm(`Delete LoRA "${name}"? This removes the file from disk.`)) return
+			try {
+				const res = await fetch(
+					`/loras?model=${encodeURIComponent(model)}&name=${encodeURIComponent(name)}`,
+					{ method: "DELETE" },
+				)
+				const data = (await res.json()) as { ok?: boolean; error?: { message: string } }
+				if (!res.ok || !data.ok) {
+					setMsg(`✗ ${data.error?.message ?? "delete failed"}`)
+					return
+				}
+				onChange(value.filter((l) => l.name !== name)) // drop from selection if active
+				setMsg(`🗑 deleted ${name}`)
+				await refresh()
+			} catch (err) {
+				setMsg(`✗ ${err instanceof Error ? err.message : String(err)}`)
+			}
+		},
+		[model, value, onChange, refresh],
+	)
+
 	const runImport = useCallback(async () => {
 		if (!importUrl.trim()) return
 		setBusy(true)
@@ -138,6 +161,14 @@ export function LoraPicker({
 									{l.meta?.baseModel && <em className="lora-base">{l.meta.baseModel}</em>}
 									{on && <span className="lora-check">✓</span>}
 									<span className="lora-cardname">{l.name}</span>
+								</button>
+								<button
+									type="button"
+									className="lora-del"
+									title="delete this LoRA from disk"
+									onClick={() => void remove(l.name)}
+								>
+									×
 								</button>
 
 								{on && (

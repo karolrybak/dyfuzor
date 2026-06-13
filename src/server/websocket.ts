@@ -8,7 +8,7 @@ import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
 import { buildCatalog } from "../ai/catalog.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
-import { importFromCivitai, listLoras } from "../ai/lora.ts"
+import { deleteLora, importFromCivitai, listLoras } from "../ai/lora.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
 import { type ModelId, modelIds } from "../ai/types.ts"
 import {
@@ -310,7 +310,10 @@ async function handleSendToChat(
 	}
 }
 
-/** `GET /loras?model=<id>` lists a model's LoRAs; `POST /loras/import {model, air}` imports one. */
+/**
+ * `GET /loras?model=<id>` lists a model's LoRAs; `DELETE /loras?model=<id>&name=<lora>` removes one;
+ * `POST /loras/import {model, air}` imports one from Civitai.
+ */
 async function handleLoras(
 	req: Request,
 	path: string,
@@ -319,10 +322,22 @@ async function handleLoras(
 ): Promise<Response> {
 	const cfg = opts.config
 	if (path === "/loras") {
-		if (req.method !== "GET") return apiError(`use GET for /loras (got ${req.method})`, 405)
-		const model = new URL(req.url).searchParams.get("model")
+		const params = new URL(req.url).searchParams
+		const model = params.get("model")
 		if (!isModelId(model)) return apiError(`unknown or missing model "${model}"`)
-		return Response.json({ model, loras: await listLoras(model, cfg) })
+		if (req.method === "GET") return Response.json({ model, loras: await listLoras(model, cfg) })
+		if (req.method === "DELETE") {
+			const name = params.get("name")
+			if (!name) return apiError("missing 'name'")
+			try {
+				const res = await deleteLora(model, name, cfg)
+				log(`lora ${res.deleted ? "🗑 deleted" : "✗ not found"} ${model}/${name}`)
+				return Response.json({ ok: res.deleted, ...res })
+			} catch (err) {
+				return apiError(err instanceof Error ? err.message : String(err))
+			}
+		}
+		return apiError(`use GET or DELETE for /loras (got ${req.method})`, 405)
 	}
 	// /loras/import
 	if (req.method !== "POST") return apiError(`use POST for /loras/import (got ${req.method})`, 405)

@@ -1,4 +1,4 @@
-import { mkdir, readdir } from "node:fs/promises"
+import { mkdir, readdir, unlink } from "node:fs/promises"
 import type { LoraEntry, LoraMeta } from "./lora-types.ts"
 import { type DyfuzorConfig, defaultConfig, models } from "./models.ts"
 import type { ModelId } from "./types.ts"
@@ -56,6 +56,27 @@ export async function listLoras(
 		entries.push({ name, file, meta })
 	}
 	return entries
+}
+
+/** Delete a LoRA (its weight file + `<name>.json` sidecar) from a model's `lora/` dir. */
+export async function deleteLora(
+	model: ModelId,
+	name: string,
+	config?: Partial<DyfuzorConfig>,
+): Promise<{ deleted: boolean; file?: string }> {
+	if (/[/\\]|\.\./.test(name)) throw new Error(`invalid lora name "${name}"`)
+	const cfg: DyfuzorConfig = { ...defaultConfig, ...config }
+	const dir = models[model].resolveLoraDir(cfg)
+	let files: string[]
+	try {
+		files = await readdir(dir)
+	} catch {
+		return { deleted: false }
+	}
+	const weight = files.find((f) => isLoraFile(f) && stripExt(f) === name)
+	if (weight) await unlink(`${dir}/${weight}`).catch(() => {})
+	await unlink(`${dir}/${name}.json`).catch(() => {}) // sidecar (may not exist)
+	return weight ? { deleted: true, file: weight } : { deleted: false }
 }
 
 /** Parsed Civitai reference: a version id is enough to fetch everything. */
