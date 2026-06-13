@@ -12,6 +12,7 @@
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"example": "bun run examples/spaceflow.ts",
+		"daily": "bun run examples/daily-onthisday.ts",
 		"serve": "bun run src/server/websocket.ts",
 		"bot": "bun run src/server/matrix.ts",
 		"complete": "bun run src/ai/llama.ts",
