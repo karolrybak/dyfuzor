@@ -22,6 +22,13 @@ bun run serve      # UI + WebSocket + HTTP API on http://localhost:8787
 
 Open `http://localhost:8787` for the panel, or use it as a library / via the API.
 
+> **Setup:** dyfuzor ships no weights. It shells out to local `sd-cli`
+> (stable-diffusion.cpp, CUDA) and `llama.cpp` binaries and reads model files from
+> a single root dir. The exact binary paths, model-folder layout, and which files
+> each model needs are documented in **[MODELS.md](MODELS.md)** — paths default to
+> this machine's locations; override per call with `config: { binPath, modelsDir }`
+> or edit `src/ai/models.ts` / `src/ai/llama-models.ts`.
+
 ## Models
 
 **Image** (`sd-cli`, registry in `src/ai/models.ts`):
@@ -136,3 +143,9 @@ bun run typecheck && bun run format:check
 Paths to `sd-cli` / `llama.cpp` / models default to this machine; override per call via `config`.
 The Ideogram models stream layers within an 8 GiB VRAM budget so they fit the RTX 3060; the Q8 9B
 base only fits whole in Q4 (VRAM segmentation corrupts it).
+
+## License
+
+[AGPL-3.0-or-later](LICENSE). Built on the GPL/AGPL ecosystem (stable-diffusion.cpp, llama.cpp). The
+models themselves are **not** included and carry their own licenses (FLUX.2/.1, Ideogram, Qwen,
+Gemma, Civitai checkpoints) — check each before use/redistribution.
