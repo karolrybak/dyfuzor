@@ -45,12 +45,14 @@ export function LoraPicker({
 			setAvailable(data.loras ?? [])
 		} catch {
 			setAvailable([])
+			setMsg("✗ couldn't load LoRAs")
 		}
 	}, [model])
 
-	// Reload the list (and clear the selection) whenever the model changes.
+	// Reload the list (and clear the selection + stale thumbnail-error state) when the model changes.
 	useEffect(() => {
 		onChange([])
+		setImgErr(new Set())
 		void refresh()
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [model])

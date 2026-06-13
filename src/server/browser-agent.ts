@@ -46,7 +46,7 @@ export class BrowserAgentHub {
 
 	constructor(private log: Logger) {}
 
-	/** A browser agent is connected (the `browser` model is offered only when this is true). */
+	/** Whether a Tampermonkey browser agent is currently connected (surfaced by `GET /health`). */
 	connected(): boolean {
 		return this.agent !== null
 	}

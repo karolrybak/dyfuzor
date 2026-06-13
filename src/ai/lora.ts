@@ -76,6 +76,9 @@ export async function deleteLora(
 	const weight = files.find((f) => isLoraFile(f) && stripExt(f) === name)
 	if (weight) await unlink(`${dir}/${weight}`).catch(() => {})
 	await unlink(`${dir}/${name}.json`).catch(() => {}) // sidecar (may not exist)
+	// Also drop the cached preview so a deleted LoRA leaves nothing behind.
+	const preview = files.find((f) => f.startsWith(`${name}.preview.`))
+	if (preview) await unlink(`${dir}/${preview}`).catch(() => {})
 	return weight ? { deleted: true, file: weight } : { deleted: false }
 }
 
@@ -363,8 +366,13 @@ export async function importFromCivitai(
 	const name = stripExt(meta.file)
 	await Bun.write(`${dir}/${name}.json`, JSON.stringify(meta, null, 2))
 	opts.onLog?.(`saved ${filePath} (+ ${name}.json)`)
-	// Cache the preview image next to the file so the panel never has to hit Civitai's CDN.
-	if (meta.image) await ensurePreview(model, name, opts.config).catch(() => {})
+	// Cache the preview image next to the file so the panel never has to hit Civitai's CDN. On a
+	// re-import, drop any stale cached preview first so the thumbnail actually refreshes.
+	if (meta.image) {
+		const stale = await findPreview(dir, name)
+		if (stale) await unlink(`${dir}/${stale}`).catch(() => {})
+		await ensurePreview(model, name, opts.config).catch(() => {})
+	}
 
 	const compatible =
 		def.baseModel === undefined ||

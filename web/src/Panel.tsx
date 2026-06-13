@@ -67,6 +67,11 @@ export function Panel() {
 			setModel(tasks?.find((t) => t.id === id)?.models[0]?.id ?? "")
 			setMaskData(null)
 			setResult(null)
+			// Reset per-generation overrides so a stale seed/steps/cfg/negative doesn't leak across tasks.
+			setSeed("")
+			setSteps("")
+			setCfg("")
+			setNegative("")
 		},
 		[tasks],
 	)
@@ -82,6 +87,7 @@ export function Panel() {
 			setWidth(snap16(probe.naturalWidth))
 			setHeight(snap16(probe.naturalHeight))
 		}
+		probe.onerror = () => setStatus("couldn't read image dimensions — output size unchanged")
 		probe.src = url
 	}, [])
 
@@ -113,9 +119,13 @@ export function Panel() {
 		if (def.supportsLoras && loras.length) req.loras = loras
 		// Optional per-generation overrides (blank → server uses the model default).
 		if (def.output === "image") {
-			if (seed.trim() !== "" && Number.isFinite(Number(seed))) req.seed = Number(seed)
-			if (steps.trim() !== "") req.steps = Number(steps)
-			if (cfg.trim() !== "") req.cfgScale = Number(cfg)
+			const num = (s: string) => (s.trim() !== "" && Number.isFinite(Number(s)) ? Number(s) : undefined)
+			const s = num(seed)
+			const st = num(steps)
+			const cf = num(cfg)
+			if (s !== undefined) req.seed = s
+			if (st !== undefined) req.steps = st
+			if (cf !== undefined) req.cfgScale = cf
 			if (negative.trim()) req.negativePrompt = negative.trim()
 		}
 		if (def.supportsSchema && schema.trim()) req.schema = schema.trim()

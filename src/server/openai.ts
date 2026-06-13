@@ -225,7 +225,12 @@ function sseChunk(
 const DONE = new TextEncoder().encode("data: [DONE]\n\n")
 
 /** Real token streaming for a plain-content reply (llama only): emit cleaned deltas as they arrive. */
-function streamContent(model: string, run: Runner, args: Parameters<Runner>[0]): Response {
+function streamContent(
+	model: string,
+	run: Runner,
+	args: Parameters<Runner>[0],
+	log?: (msg: string) => void,
+): Response {
 	const id = `chatcmpl-${crypto.randomUUID()}`
 	const created = Math.floor(Date.now() / 1000)
 	const TAIL = 16 // hold back a tail so partial trailing markers aren't emitted
@@ -252,8 +257,12 @@ function streamContent(model: string, run: Runner, args: Parameters<Runner>[0]):
 				const clean = streamClean(buffer)
 				if (clean.length > emitted) push({ content: clean.slice(emitted) })
 				push({}, "stop")
-			} catch {
-				// headers already sent — just end the stream.
+			} catch (err) {
+				// Headers are already sent, so surface the failure in the stream (and the log) rather
+				// than ending with a silent empty completion.
+				const msg = err instanceof Error ? err.message : String(err)
+				log?.(`chat ✗ stream error: ${msg.split("\n")[0] ?? msg}`)
+				push({ content: `\n[error: ${msg.split("\n")[0]}]` }, "stop")
 			}
 			ctrl.enqueue(DONE)
 			ctrl.close()
@@ -335,7 +344,8 @@ export async function handleChatCompletion(
 
 	// Streaming: real token stream for plain content; tool-calls / browser are buffered then chunked.
 	if (body.stream) {
-		if (c.mode === "none" && body.model !== "browser") return streamContent(body.model, run, args)
+		if (c.mode === "none" && body.model !== "browser")
+			return streamContent(body.model, run, args, log)
 		try {
 			const r = await run(args)
 			const { message, finish } = toMessage(c, r.text, autoJson(c.mode, r.json, r.text))

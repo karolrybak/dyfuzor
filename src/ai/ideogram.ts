@@ -2,7 +2,7 @@ import type { Prompt } from "../schema/ideogram.ts"
 
 /**
  * Typed builders for Ideogram-4 prompts. Types are derived from the arktype
- * schema (`schema.ts`) — the single source of truth — and re-exported under the
+ * schema (`../schema/ideogram.ts`) — the single source of truth — and re-exported under the
  * names used across the codebase.
  */
 

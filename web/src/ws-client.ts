@@ -1,7 +1,10 @@
 import type { ClientRequest, ServerMessage } from "../../src/schema/websocket.ts"
 
-/** WS endpoint: the Bun server (:8787) serves both this SPA and the socket. */
-export const WS_URL = import.meta.env.DEV ? "ws://localhost:8787" : `ws://${location.host}`
+/** WS endpoint: the Bun server (:8787) serves both this SPA and the socket. Match the page scheme
+ *  (wss when served over https) so it isn't blocked as mixed content. */
+export const WS_URL = import.meta.env.DEV
+	? "ws://localhost:8787"
+	: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`
 
 export type RunResult =
 	| { kind: "image"; blob: Blob; seed: number | undefined; totalSec: number | undefined }
@@ -16,28 +19,33 @@ export function runOverWs(
 		const ws = new WebSocket(WS_URL)
 		ws.binaryType = "arraybuffer"
 		let meta: Extract<ServerMessage, { type: "result" }> | undefined
+		let settled = false
+		const done = (fn: () => void) => {
+			settled = true
+			fn()
+			ws.close()
+		}
 
 		ws.addEventListener("open", () => ws.send(JSON.stringify(request)))
-		ws.addEventListener("error", () =>
-			reject(new Error("WebSocket error — is `bun run serve` running?")),
-		)
+		ws.addEventListener("error", () => {
+			if (!settled) done(() => reject(new Error("WebSocket error — is `bun run serve` running?")))
+		})
+		// An abnormal close (server restart, killed job) must reject so the UI doesn't hang on "running…".
+		ws.addEventListener("close", () => {
+			if (!settled) reject(new Error("connection closed before a result"))
+		})
 		ws.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
 				const msg = JSON.parse(event.data) as ServerMessage
 				if (msg.type === "log") onLog?.(msg.line)
-				else if (msg.type === "error") {
-					reject(new Error(msg.message))
-					ws.close()
-				} else if (msg.type === "result") meta = msg
-				else if (msg.type === "completion") {
-					resolve({ kind: "completion", text: msg.text, json: msg.json, tokens: msg.tokens })
-					ws.close()
-				}
+				else if (msg.type === "error") done(() => reject(new Error(msg.message)))
+				else if (msg.type === "result") meta = msg
+				else if (msg.type === "completion")
+					done(() => resolve({ kind: "completion", text: msg.text, json: msg.json, tokens: msg.tokens }))
 				return
 			}
 			const blob = new Blob([event.data as ArrayBuffer], { type: meta?.mime ?? "image/png" })
-			resolve({ kind: "image", blob, seed: meta?.seed, totalSec: meta?.totalSec })
-			ws.close()
+			done(() => resolve({ kind: "image", blob, seed: meta?.seed, totalSec: meta?.totalSec }))
 		})
 	})
 }

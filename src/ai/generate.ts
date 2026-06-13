@@ -84,6 +84,7 @@ function tail(text: string, lines: number): string {
 export async function generate(options: GenerateOptions): Promise<GenerateResult> {
 	const cfg: DyfuzorConfig = { ...defaultConfig, ...options.config }
 	const def = models[options.model]
+	if (!def) throw new Error(`Unknown image model "${options.model}"`)
 
 	if (typeof options.prompt !== "string") {
 		if (def.promptKind !== "json") {
@@ -139,8 +140,9 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	// Edit inputs: reference image(s) for kontext, or init/mask for img2img/inpaint.
 	for (const ref of options.refImages ?? []) argv.push("-r", ref)
 	if (options.initImage) {
-		argv.push("--init-img", options.initImage)
-		if (options.strength !== undefined) argv.push("--strength", String(options.strength))
+		// Always pass an explicit strength so `result.command` records the effective value rather
+		// than silently inheriting sd.cpp's hidden default (0.75).
+		argv.push("--init-img", options.initImage, "--strength", String(options.strength ?? 0.75))
 	}
 	if (options.maskImage) argv.push("--mask", options.maskImage)
 	if (options.loras?.length) argv.push("--lora-model-dir", def.resolveLoraDir(cfg))
@@ -185,7 +187,9 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 		throw new Error(`sd-cli exited with code ${exitCode}${hint}\n${tail(log, 20)}`)
 	}
 
-	const seedMatch = log.match(/seed (\d+)/)
+	// Last match wins: the per-image generation line comes after sd.cpp's prompt/options echo, which
+	// can also contain "seed …", so an unanchored first-match could capture a number from the prompt.
+	const seedMatch = [...log.matchAll(/\bseed[:\s]+(\d+)/gi)].pop()
 	const samplingMatch = log.match(/sampling completed, taking ([\d.]+)s/)
 	const totalMatch = log.match(/generate_image completed in ([\d.]+)s/)
 	const savedMatch = log.match(/save result image \d+ to '(.+?)' \(success\)/)

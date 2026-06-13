@@ -6,7 +6,12 @@ export { llamaDefaultConfig, llamaModels } from "./ai/llama-models.ts"
 export type { LlamaConfig, LlamaModelDef, LlamaModelId } from "./ai/llama-models.ts"
 export { defaultConfig, models } from "./ai/models.ts"
 export type { DyfuzorConfig, ModelDef, ModelDefaults, ModelFiles } from "./ai/models.ts"
-export type { ModelId } from "./ai/types.ts"
+export type { ImageMode, ModelId } from "./ai/types.ts"
+export { deleteLora, ensurePreview, importFromCivitai, listLoras } from "./ai/lora.ts"
+export type { ImportResult, LoraEntry, LoraMeta } from "./ai/lora.ts"
+export { buildCatalog } from "./ai/catalog.ts"
+export { fetchOnThisDay, parseDate, pickEvent } from "./ai/onthisday.ts"
+export type { OnThisDayEvent } from "./ai/onthisday.ts"
 export { ideogramPrompt, obj, serializeIdeogramPrompt, text } from "./ai/ideogram.ts"
 export type {
 	BBox,
@@ -30,6 +35,7 @@ export {
 	ResultMessage,
 	ServerMessage,
 } from "./schema/websocket.ts"
+export type { Catalog, CatalogModel, CatalogTask, TaskId } from "./schema/catalog.ts"
 export { startServer } from "./server/websocket.ts"
 export type { ServeOptions } from "./server/websocket.ts"
 export { startClipboardWatcher } from "./server/clipboard.ts"

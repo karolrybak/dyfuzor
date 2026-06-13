@@ -117,13 +117,15 @@ async function handleGenerate(
 ): Promise<void> {
 	const file = join(opts.tmpDir ?? tmpdir(), `dyfuzor-${crypto.randomUUID()}.png`)
 	const tmp = opts.tmpDir ?? tmpdir()
-	// Edit inputs may arrive as base64 data URLs (browser) — decode them to temp files.
-	const refs = await materializeImages(req.refImages, tmp)
-	const init = await materializeImages(req.initImage, tmp)
-	const mask = await materializeImages(req.maskImage, tmp)
-	const tmpImages = [...refs.temp, ...init.temp, ...mask.temp]
+	// Decoded-input temp files to clean up — populated inside the try so a decode error still unlinks.
+	const tmpImages: string[] = []
 	log(`#${id} ▶ generating…`)
 	try {
+		// Edit inputs may arrive as base64 data URLs (browser) — decode them to temp files.
+		const refs = await materializeImages(req.refImages, tmp)
+		const init = await materializeImages(req.initImage, tmp)
+		const mask = await materializeImages(req.maskImage, tmp)
+		tmpImages.push(...refs.temp, ...init.temp, ...mask.temp)
 		const genOpts = buildOptions(req, file, opts)
 		genOpts.signal = signal
 		if (refs.paths.length) genOpts.refImages = refs.paths
@@ -378,7 +380,7 @@ function parseRequest(raw: string | Buffer): ClientRequest | { error: string } {
 	} catch {
 		return { error: "invalid JSON" }
 	}
-	// The arktype protocol schema IS the validator (single source of truth, src/protocol.ts).
+	// The arktype protocol schema IS the validator (single source of truth, src/schema/websocket.ts).
 	const out = ClientRequest(parsed)
 	if (out instanceof ArkErrors) return { error: out.summary }
 	return out
@@ -432,9 +434,11 @@ function armMatrix(
 /** Start the WebSocket image server. Returns the Bun `Server` (call `.stop()` to close). */
 export function startServer(options: ServeOptions = {}): Server<WsData> {
 	const log = createLogger("ws", options.quiet)
+	const startedAt = Date.now()
 	let requestCounter = 0
-	// One in-flight job per connection; aborting kills its child process (sd-cli / llama).
-	const inflight = new Map<ServerWebSocket<WsData>, AbortController>()
+	// In-flight jobs per connection (a client can have several — e.g. a queued generate plus an
+	// out-of-queue `browser` complete). Aborting a controller kills its child process (sd-cli/llama).
+	const inflight = new Map<ServerWebSocket<WsData>, Set<AbortController>>()
 	// Bridges the `browser` complete-model to a Tampermonkey agent on `/tm-agent`.
 	const hub = new BrowserAgentHub(log)
 	// Set once the Matrix bot finishes login/sync; powers `POST /send-to-chat`.
@@ -470,6 +474,15 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 			if (path.startsWith("/v1/")) {
 				log(`http ${req.method} ${rawPath} → 404 (no such API route)`)
 				return apiError(`no such route: ${path}`, 404, "not_found")
+			}
+			// Liveness probe — cheap way to confirm the server is up (used by the daily script/timer).
+			if (path === "/health") {
+				return Response.json({
+					ok: true,
+					uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+					matrixBot: matrixBot !== null,
+					browserAgent: hub.connected(),
+				})
 			}
 			// Capability catalog: task → models + installed LoRAs (a client builds selectors from this).
 			if (path === "/catalog") {
@@ -525,9 +538,10 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 					return
 				}
 				log("client disconnected")
-				// Client gone (closed tab / changed their mind) → kill its in-flight job.
-				const ac = inflight.get(ws)
-				if (ac && !ac.signal.aborted) ac.abort()
+				// Client gone (closed tab / changed their mind) → kill all of its in-flight jobs.
+				for (const ac of inflight.get(ws) ?? []) {
+					if (!ac.signal.aborted) ac.abort()
+				}
 				inflight.delete(ws)
 			},
 			message(ws, raw) {
@@ -544,10 +558,12 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 				if (parsed.type === "abort") {
 					// Explicit "stop everything" — cancel every in-flight + queued job.
 					let n = 0
-					for (const [, ac] of inflight) {
-						if (!ac.signal.aborted) {
-							ac.abort()
-							n++
+					for (const set of inflight.values()) {
+						for (const ac of set) {
+							if (!ac.signal.aborted) {
+								ac.abort()
+								n++
+							}
 						}
 					}
 					inflight.clear()
@@ -559,9 +575,18 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 					log(`#${id} ⋮ raw request:\n${JSON.stringify(redact(parsed), null, 2)}`)
 				// Track an AbortController for this job so a disconnect (`close`) can cancel it.
 				const ac = new AbortController()
-				inflight.set(ws, ac)
+				let set = inflight.get(ws)
+				if (!set) {
+					set = new Set()
+					inflight.set(ws, set)
+				}
+				set.add(ac)
 				const clear = () => {
-					if (inflight.get(ws) === ac) inflight.delete(ws)
+					const s = inflight.get(ws)
+					if (s) {
+						s.delete(ac)
+						if (s.size === 0) inflight.delete(ws)
+					}
 				}
 				if (parsed.type === "complete") {
 					const kind = (parsed.schema ?? parsed.grammar) ? " (structured)" : ""

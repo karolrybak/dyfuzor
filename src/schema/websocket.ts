@@ -5,7 +5,7 @@ import { Prompt } from "./ideogram.ts"
 
 /**
  * Authoritative **WebSocket wire protocol** for the dyfuzor server — an arktype schema that is
- * both the runtime validator and the inferred TypeScript types (same pattern as `schema.ts`).
+ * both the runtime validator and the inferred TypeScript types (same pattern as `./ideogram.ts`).
  * Import it into a client to validate messages; no separate docs needed.
  *
  * Flow (single socket, one JSON text frame per message unless noted):
@@ -22,7 +22,7 @@ import { Prompt } from "./ideogram.ts"
  * Requests are serialized server-side (one GPU job at a time).
  */
 
-// Embedded sub-schemas: the model-id enums (from the registries) and the Ideogram prompt (schema.ts).
+// Embedded sub-schemas: the model-id enums (from the registries) and the Ideogram prompt (./ideogram.ts).
 const imageModel = type.enumerated(...modelIds)
 // `complete` accepts the local llama models plus `browser` (proxied to a connected Tampermonkey agent).
 const completeModelIds = [...llamaModelIds, "browser"] as const

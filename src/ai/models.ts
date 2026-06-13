@@ -4,7 +4,7 @@ import type { ImageMode, ModelId } from "./types.ts"
 export interface DyfuzorConfig {
 	/** Path to the `sd-cli` binary (CUDA build, driver runpath baked in). */
 	binPath: string
-	/** Root dir holding the model folders (`flux2-klein-4b/`, `ideogram4/`, `qwen3-vl/`). */
+	/** Root dir holding the per-model folders (e.g. `flux2-klein-4b/`, `ideogram4/`, `wai-anima/`). */
 	modelsDir: string
 }
 
@@ -53,7 +53,7 @@ export interface ModelDef {
 	defaults: ModelDefaults
 }
 
-/** All three models share the FLUX.2 autoencoder downloaded for klein. */
+/** The klein and ideogram models share the FLUX.2 autoencoder downloaded for klein. */
 function flux2Vae(cfg: DyfuzorConfig): string {
 	return `${cfg.modelsDir}/flux2-klein-4b/vae/diffusion_pytorch_model.safetensors`
 }
@@ -147,7 +147,7 @@ export const models: Record<ModelId, ModelDef> = {
 		id: "ideogram4-q8",
 		modes: ["generate"],
 		promptKind: "json",
-		description: "Ideogram-4 (Q8) — high quality, JSON prompt, ~3:47 @ 1024²",
+		description: "Ideogram-4 (Q8) — high quality, JSON prompt; slow",
 		resolveFiles: (cfg) => ({
 			diffusionModel: `${cfg.modelsDir}/ideogram4/ideogram4-Q8_0.gguf`,
 			uncondDiffusionModel: `${cfg.modelsDir}/ideogram4/ideogram4_uncond-Q8_0.gguf`,

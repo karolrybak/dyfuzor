@@ -38,10 +38,11 @@ function log(msg: string) {
 }
 
 /** One request/response round-trip over the server's WebSocket protocol. */
-function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Array }> {
+function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Array; seed?: number }> {
 	return new Promise((resolve, reject) => {
 		const ws = new WebSocket(WS)
 		ws.binaryType = "arraybuffer"
+		let meta: { seed: number | undefined } | undefined
 		const timer = setTimeout(
 			() => {
 				ws.close()
@@ -49,7 +50,7 @@ function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Arr
 			},
 			10 * 60 * 1000,
 		)
-		const done = (v: { text?: string; bytes?: Uint8Array }) => {
+		const done = (v: { text?: string; bytes?: Uint8Array; seed?: number }) => {
 			clearTimeout(timer)
 			ws.close()
 			resolve(v)
@@ -61,16 +62,16 @@ function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Arr
 		}
 		ws.onmessage = (ev) => {
 			if (typeof ev.data === "string") {
-				const m = JSON.parse(ev.data) as { type: string; text?: string; message?: string }
+				const m = JSON.parse(ev.data) as { type: string; text?: string; message?: string; seed?: number }
 				if (m.type === "completion") done({ text: m.text ?? "" })
+				else if (m.type === "result") meta = { seed: m.seed } // precedes the binary PNG frame
 				else if (m.type === "error") {
 					clearTimeout(timer)
 					ws.close()
 					reject(new Error(m.message ?? "server error"))
 				}
-				// `result` (image meta) is followed by the binary PNG frame handled below.
 			} else {
-				done({ bytes: new Uint8Array(ev.data as ArrayBuffer) })
+				done({ bytes: new Uint8Array(ev.data as ArrayBuffer), ...(meta?.seed !== undefined ? { seed: meta.seed } : {}) })
 			}
 		}
 	})
@@ -120,13 +121,15 @@ async function main() {
 	})
 	if (!genRes.bytes?.length) throw new Error("no image returned")
 	const dataUrl = `data:image/png;base64,${Buffer.from(genRes.bytes).toString("base64")}`
-	log(`image: ${(genRes.bytes.length / 1024).toFixed(0)} kB`)
+	log(`image: ${(genRes.bytes.length / 1024).toFixed(0)} kB, seed ${genRes.seed ?? "?"}`)
 
+	// Echo the seed so a nice image is reproducible (DYFUZOR_IMAGE_MODEL + this seed + the prompt).
+	const caption = chatText(ev, dateLabel) + (genRes.seed !== undefined ? `\n— ${IMAGE_MODEL} · seed ${genRes.seed}` : "")
 	log("posting to chat…")
 	const res = await fetch(`${HTTP}/send-to-chat`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ text: chatText(ev, dateLabel), image: dataUrl }),
+		body: JSON.stringify({ text: caption, image: dataUrl }),
 	})
 	const out = (await res.json()) as { ok?: boolean; rooms?: number; error?: { message: string } }
 	if (!res.ok || !out.ok)

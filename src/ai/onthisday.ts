@@ -77,7 +77,10 @@ export function parseDate(
 		}
 	}
 	if (month === undefined || day === undefined) return null
-	if (month < 1 || month > 12 || day < 1 || day > 31) return null
+	if (month < 1 || month > 12 || day < 1) return null
+	// Reject impossible calendar days (Feb 30, Apr 31, …); 29 Feb is allowed (leap-agnostic API).
+	const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	if (day > (daysInMonth[month - 1] ?? 31)) return null
 	return { month, day, label: `${MONTHS[month - 1]} ${day}` }
 }
 

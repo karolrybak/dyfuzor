@@ -21,9 +21,12 @@ import { type ModelId, modelIds } from "../ai/types.ts"
 import { createLogger, type Logger } from "./log.ts"
 import { enqueue } from "./queue.ts"
 
-// Models for the `!dyfuzor today` / date command (coder = no <think> stall; klein-9b = quality).
+// Models + size for the `!dyfuzor today` / date command (coder = no <think> stall; klein-9b =
+// quality). Its own size, independent of the small fast-chat default, so plain `!dyfuzor <prompt>`
+// stays quick while the daily image renders at full resolution (matches the daily script).
 const OTD_PROMPT_MODEL = (process.env["DYFUZOR_PROMPT_MODEL"] ?? "qwen2.5-coder-7b") as LlamaModelId
 const OTD_IMAGE_MODEL = (process.env["DYFUZOR_IMAGE_MODEL"] ?? "klein-9b") as ModelId
+const OTD_SIZE = Number(process.env["DYFUZOR_OTD_SIZE"] ?? process.env["DYFUZOR_SIZE"] ?? 1024)
 
 type Sdk = typeof import("matrix-js-sdk")
 type MatrixClient = ReturnType<Sdk["createClient"]>
@@ -99,7 +102,8 @@ export function parseCommand(body: string): BotCommand | null {
 		return { kind: "generate", model: modelName, prompt, loras }
 	}
 	// A bare date spec ("today", "May 12") → on-this-day; anything else is a generation prompt.
-	if (isDateSpec(rest)) return { kind: "onThisDay", spec: rest }
+	// Require parseDate to actually resolve so e.g. "robot 12" (looks date-ish, isn't) still generates.
+	if (isDateSpec(rest) && parseDate(rest, new Date())) return { kind: "onThisDay", spec: rest }
 	return { kind: "generate", model: null, prompt: rest, loras: [] }
 }
 
@@ -322,8 +326,8 @@ async function runOnThisDay(
 			model: OTD_IMAGE_MODEL,
 			prompt: imagePrompt,
 			output: file,
-			width: cfg.width,
-			height: cfg.height,
+			width: OTD_SIZE,
+			height: OTD_SIZE,
 		}
 		if (cfg.config) opts.config = cfg.config
 		const result = await generate(opts)
@@ -332,10 +336,11 @@ async function runOnThisDay(
 		await client.sendImageMessage(
 			roomId,
 			up.content_uri,
-			{ mimetype: "image/png", w: cfg.width, h: cfg.height, size: bytes.byteLength },
+			{ mimetype: "image/png", w: OTD_SIZE, h: OTD_SIZE, size: bytes.byteLength },
 			"dyfuzor.png",
 		)
-		await client.sendTextMessage(roomId, buildChatText(ev, date.label)).catch(() => {})
+		// Let a caption-send failure surface as an error (don't report `done` if the text never lands).
+		await client.sendTextMessage(roomId, buildChatText(ev, date.label))
 		emit({ type: "done", roomId, prompt: `on this day: ${date.label}`, totalSec: result.totalSec })
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err)

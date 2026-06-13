@@ -55,6 +55,8 @@ export function Scene() {
 					return URL.createObjectURL(res.blob)
 				})
 				setStatus(`done — seed ${res.seed}, ${res.totalSec}s`)
+			} else {
+				setStatus("unexpected text result (Scene expects an image model)")
 			}
 		} catch (err) {
 			setStatus(err instanceof Error ? err.message : String(err))
