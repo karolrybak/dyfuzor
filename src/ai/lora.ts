@@ -90,6 +90,28 @@ export function parseCivitaiRef(input: string): CivitaiRef {
 }
 
 const CIVITAI_API = "https://civitai.com/api/v1"
+const DEFAULT_TOKEN_FILE = "civitai_api_key.txt"
+
+/**
+ * Resolve the Civitai API key, in order: explicit arg → `CIVITAI_TOKEN` env → a token file
+ * (`tokenFile` arg, `CIVITAI_TOKEN_FILE` env, or `civitai_api_key.txt` in the cwd). The file lets
+ * a personal server pick up the key once without re-pasting it per request.
+ */
+export async function resolveToken(
+	token?: string,
+	tokenFile?: string,
+): Promise<string | undefined> {
+	if (token?.trim()) return token.trim()
+	const env = process.env["CIVITAI_TOKEN"]
+	if (env?.trim()) return env.trim()
+	const path = tokenFile ?? process.env["CIVITAI_TOKEN_FILE"] ?? DEFAULT_TOKEN_FILE
+	const file = Bun.file(path)
+	if (await file.exists()) {
+		const text = (await file.text()).trim()
+		if (text) return text
+	}
+	return undefined
+}
 
 function civitaiHeaders(token?: string): Record<string, string> {
 	const h: Record<string, string> = { "user-agent": "dyfuzor/0.1 (+civitai-import)" }
@@ -117,6 +139,27 @@ interface CivitaiVersion {
 	files?: CivitaiFile[]
 	images?: { url?: string }[]
 	settings?: { strength?: number }
+}
+
+/**
+ * Fetch following redirects MANUALLY. Bun's automatic redirect for Civitai's 307 → Backblaze B2
+ * signed URL hangs; doing the hop ourselves (with no auth header carried across) works. Returns
+ * the final non-redirect response.
+ */
+async function fetchFollow(url: string, maxHops = 5): Promise<Response> {
+	let current = url
+	const headers = { "user-agent": "dyfuzor/0.1 (+civitai-import)" }
+	for (let hop = 0; hop <= maxHops; hop++) {
+		const res = await fetch(current, { redirect: "manual", headers })
+		if (res.status >= 300 && res.status < 400) {
+			const loc = res.headers.get("location")
+			if (!loc) return res
+			current = new URL(loc, current).toString()
+			continue
+		}
+		return res
+	}
+	throw new Error(`too many redirects (>${maxHops})`)
 }
 
 async function getJson(url: string, token?: string): Promise<unknown> {
@@ -188,12 +231,14 @@ export async function importFromCivitai(
 	opts: {
 		config?: Partial<DyfuzorConfig>
 		token?: string
+		/** Path to a file holding the Civitai API key (default `CIVITAI_TOKEN_FILE` or `civitai_api_key.txt`). */
+		tokenFile?: string
 		now?: string
 		onLog?: (m: string) => void
 	} = {},
 ): Promise<ImportResult> {
 	const cfg: DyfuzorConfig = { ...defaultConfig, ...opts.config }
-	const token = opts.token ?? process.env["CIVITAI_TOKEN"] ?? undefined
+	const token = await resolveToken(opts.token, opts.tokenFile)
 	const def = models[model]
 	const dir = def.resolveLoraDir(cfg)
 	await mkdir(dir, { recursive: true })
@@ -210,13 +255,29 @@ export async function importFromCivitai(
 	const filePath = `${dir}/${meta.file}`
 
 	opts.onLog?.(`downloading ${meta.file}…`)
-	const res = await fetch(downloadUrl, { headers: civitaiHeaders(token) })
-	if (!res.ok) {
+	if (!token) {
 		throw new Error(
-			`download failed (${res.status})${res.status === 401 || res.status === 403 ? " — set CIVITAI_TOKEN for gated/early-access models" : ""}`,
+			"no Civitai API key — downloads require auth. Put your key in civitai_api_key.txt, " +
+				"set CIVITAI_TOKEN, or pass a token. (Get one at civitai.com → Account → API Keys.)",
 		)
 	}
-	await Bun.write(filePath, res)
+	// Auth via the `?token=` query ONLY (Civitai's endpoint accepts it), and follow the redirect to
+	// the Backblaze B2 signed URL manually — Bun's automatic redirect for this 307 hangs.
+	const res = await fetchFollow(downloadUrl)
+	if (!res.ok) {
+		throw new Error(
+			`download failed (${res.status})${res.status === 401 || res.status === 403 ? " — bad or missing Civitai API key" : ""}`,
+		)
+	}
+	// A bad key redirects to the HTML login page (200) instead of the file — don't save that as a model.
+	const ctype = res.headers.get("content-type") ?? ""
+	if (ctype.includes("text/html")) {
+		throw new Error(
+			"got an HTML page, not the file — the Civitai API key is likely invalid/expired",
+		)
+	}
+	// Buffer fully before writing: streaming the B2 response straight into `Bun.write` hangs.
+	await Bun.write(filePath, await res.arrayBuffer())
 
 	const name = stripExt(meta.file)
 	await Bun.write(`${dir}/${name}.json`, JSON.stringify(meta, null, 2))

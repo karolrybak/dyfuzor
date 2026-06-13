@@ -145,7 +145,7 @@ export function LoraPicker({
 				/>
 				<input
 					className="loras-token"
-					placeholder="token (optional)"
+					placeholder="token (uses civitai_api_key.txt)"
 					value={token}
 					onChange={(e) => setToken(e.target.value)}
 				/>
