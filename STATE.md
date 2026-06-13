@@ -1,7 +1,51 @@
 # dyfuzor — state / handoff
 
-Session handoff (2026-06-12). Everything below typechecks, formats (biome), and
-builds green. The local sd.cpp CUDA build is done — no compiling needed here.
+Everything typechecks, formats (biome), and builds green. The local sd.cpp/llama.cpp
+CUDA builds are done — no compiling needed here.
+
+## Update — 2026-06-13 (current)
+
+Large feature pass on top of the 2026-06-12 handoff below (which is still accurate for
+the core architecture). What's new since:
+
+- **More image models** (`src/ai/models.ts`): `klein-4b-base`, `klein-9b`, `klein-9b-base`
+  (FLUX.2), `wai-anima` (Anima arch). `base` klein is non-distilled → **classic CFG**
+  (`cfgScale 3.5`, no guidance, ~28 steps); distilled run `cfg 1` / 4 steps. 9B pairs with the
+  **Qwen3-VL-8B** encoder (4B's encoder has the wrong hidden dim → ggml mul_mat assert). 9B base
+  ships as Q4 (Q8 only fits via VRAM segmentation, which corrupts output).
+- **Model `modes`** replace the old single `task`: `generate | edit | img2img | inpaint`. A model
+  lists what it serves; the base klein models do all four. `flux-kontext` = `edit` only.
+- **More llama models** (`src/ai/llama-models.ts`): `gemma4-12b` (`--jinja`, 32k ctx via
+  flash-attn + q8 KV; strips its `<|channel>thought…<channel|>` reasoning), plus the existing
+  qwen3.5/qwen2.5-coder/qwen3-vl. New per-model `flashAttn`/`kvQuant`/`ctxSize` defaults and a
+  `CompleteOptions.ctxSize` / `DYFUZOR_LLAMA_CTX` override.
+- **LoRA** (`src/ai/lora.ts`): per-model `<model>/lora/` dir; `listLoras`, `deleteLora`,
+  `importFromCivitai` (Civitai **v1 REST API**, not HTML scraping; `fetchFollow` does manual
+  redirects — Bun's auto-redirect to Backblaze B2 hangs, and `Bun.write(stream)` hangs so we
+  buffer). Token from `civitai_api_key.txt` (gitignored) / `CIVITAI_TOKEN` / request. Sidecar
+  `<name>.json` + cached `<name>.preview.*` (lazy-downloaded, served locally by `/loras/preview`).
+- **Catalog** (`src/ai/catalog.ts`, types in `src/schema/catalog.ts`): `GET /catalog` =
+  authoritative task → models + installed LoRAs; the panel builds every selector from it.
+- **New HTTP routes** (`server/websocket.ts`): `/catalog`, `/loras` (GET/DELETE), `/loras/import`,
+  `/loras/preview`, `/send-to-chat`, `/health`, plus the tolerant `/v1` routing (with/without
+  prefix). `inflight` is a `Set<AbortController>` per socket (overlapping jobs all abort).
+- **Matrix bot commands** (`server/matrix.ts`): `!dyfuzor` (list models) / `@model` (list LoRAs) /
+  `@model[:loras] <prompt>` / `<prompt>` (default) / `today` | `<date>` (on-this-day). Plus a
+  `MatrixBotHandle` with `sendToChat` powering `POST /send-to-chat` (broadcast to rooms).
+- **Daily script** (`examples/daily-onthisday.ts`) + shared `src/ai/onthisday.ts` (Wikipedia
+  on-this-day → grim filter → prompt → image → chat). Runs via a systemd user timer.
+- **Panel**: catalog-driven; exact W×H; per-gen seed/steps/cfg/negative; img2img strength slider;
+  inpaint mask painter (`MaskPainter.tsx`); LoRA picker (thumbnails/weight/triggers/import/delete);
+  send-to-chat box.
+- **OpenAI `/v1`** endpoint with tool calling + SSE streaming (`server/openai.ts`).
+
+The 2026-06-12 handoff below documents the still-current core (schema/ai/server split, generate/
+complete, WS server, clipboard, Matrix E2EE, Excalidraw scene mapping). Treat any "Open / next"
+items there as historical — most are now done.
+
+---
+
+Session handoff (2026-06-12).
 
 ## What this is
 

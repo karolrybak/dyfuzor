@@ -191,8 +191,18 @@ function civitaiThumb(url: string, width: number): string {
 	return url.replace(/\/(original=true|width=\d+[^/]*|anim=[^/]*)\//, `/width=${width},anim=false/`)
 }
 
-const PREVIEW_MIME: Record<string, string> = { jpg: "image/jpeg", webp: "image/webp", png: "image/png", gif: "image/gif" }
-const MIME_PREVIEW: Record<string, string> = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/gif": "gif" }
+const PREVIEW_MIME: Record<string, string> = {
+	jpg: "image/jpeg",
+	webp: "image/webp",
+	png: "image/png",
+	gif: "image/gif",
+}
+const MIME_PREVIEW: Record<string, string> = {
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+	"image/png": "png",
+	"image/gif": "gif",
+}
 
 function previewExt(file: string): string {
 	return file.slice(file.lastIndexOf(".") + 1).toLowerCase()
@@ -222,7 +232,8 @@ export async function ensurePreview(
 	const cfg: DyfuzorConfig = { ...defaultConfig, ...config }
 	const dir = models[model].resolveLoraDir(cfg)
 	const existing = await findPreview(dir, name)
-	if (existing) return { path: `${dir}/${existing}`, mime: PREVIEW_MIME[previewExt(existing)] ?? "image/jpeg" }
+	if (existing)
+		return { path: `${dir}/${existing}`, mime: PREVIEW_MIME[previewExt(existing)] ?? "image/jpeg" }
 
 	const sidecar = Bun.file(`${dir}/${name}.json`)
 	if (!(await sidecar.exists())) return null

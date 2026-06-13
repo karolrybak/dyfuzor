@@ -119,7 +119,8 @@ export function Panel() {
 		if (def.supportsLoras && loras.length) req.loras = loras
 		// Optional per-generation overrides (blank → server uses the model default).
 		if (def.output === "image") {
-			const num = (s: string) => (s.trim() !== "" && Number.isFinite(Number(s)) ? Number(s) : undefined)
+			const num = (s: string) =>
+				s.trim() !== "" && Number.isFinite(Number(s)) ? Number(s) : undefined
 			const s = num(seed)
 			const st = num(steps)
 			const cf = num(cfg)

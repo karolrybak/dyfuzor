@@ -38,7 +38,9 @@ function log(msg: string) {
 }
 
 /** One request/response round-trip over the server's WebSocket protocol. */
-function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Array; seed?: number }> {
+function wsRoundTrip(
+	request: object,
+): Promise<{ text?: string; bytes?: Uint8Array; seed?: number }> {
 	return new Promise((resolve, reject) => {
 		const ws = new WebSocket(WS)
 		ws.binaryType = "arraybuffer"
@@ -62,16 +64,25 @@ function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Arr
 		}
 		ws.onmessage = (ev) => {
 			if (typeof ev.data === "string") {
-				const m = JSON.parse(ev.data) as { type: string; text?: string; message?: string; seed?: number }
+				const m = JSON.parse(ev.data) as {
+					type: string
+					text?: string
+					message?: string
+					seed?: number
+				}
 				if (m.type === "completion") done({ text: m.text ?? "" })
-				else if (m.type === "result") meta = { seed: m.seed } // precedes the binary PNG frame
+				else if (m.type === "result")
+					meta = { seed: m.seed } // precedes the binary PNG frame
 				else if (m.type === "error") {
 					clearTimeout(timer)
 					ws.close()
 					reject(new Error(m.message ?? "server error"))
 				}
 			} else {
-				done({ bytes: new Uint8Array(ev.data as ArrayBuffer), ...(meta?.seed !== undefined ? { seed: meta.seed } : {}) })
+				done({
+					bytes: new Uint8Array(ev.data as ArrayBuffer),
+					...(meta?.seed !== undefined ? { seed: meta.seed } : {}),
+				})
 			}
 		}
 	})
@@ -124,7 +135,9 @@ async function main() {
 	log(`image: ${(genRes.bytes.length / 1024).toFixed(0)} kB, seed ${genRes.seed ?? "?"}`)
 
 	// Echo the seed so a nice image is reproducible (DYFUZOR_IMAGE_MODEL + this seed + the prompt).
-	const caption = chatText(ev, dateLabel) + (genRes.seed !== undefined ? `\n— ${IMAGE_MODEL} · seed ${genRes.seed}` : "")
+	const caption =
+		chatText(ev, dateLabel) +
+		(genRes.seed !== undefined ? `\n— ${IMAGE_MODEL} · seed ${genRes.seed}` : "")
 	log("posting to chat…")
 	const res = await fetch(`${HTTP}/send-to-chat`, {
 		method: "POST",

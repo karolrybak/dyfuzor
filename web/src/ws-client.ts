@@ -41,7 +41,9 @@ export function runOverWs(
 				else if (msg.type === "error") done(() => reject(new Error(msg.message)))
 				else if (msg.type === "result") meta = msg
 				else if (msg.type === "completion")
-					done(() => resolve({ kind: "completion", text: msg.text, json: msg.json, tokens: msg.tokens }))
+					done(() =>
+						resolve({ kind: "completion", text: msg.text, json: msg.json, tokens: msg.tokens }),
+					)
 				return
 			}
 			const blob = new Blob([event.data as ArrayBuffer], { type: meta?.mime ?? "image/png" })
