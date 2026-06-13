@@ -18,12 +18,6 @@ interface LoraEntry {
 	meta?: LoraMeta
 }
 
-/** Rewrite a Civitai CDN image URL to request a small, non-animated thumbnail. */
-function thumb(url: string, width = 240): string {
-	// URLs look like `…/<uuid>/original=true/<file>` — swap the transform segment for a width.
-	return url.replace(/\/(original=true|width=\d+[^/]*|anim=[^/]*)\//, `/width=${width},anim=false/`)
-}
-
 /** LoRA picker for the sd.cpp image tasks: a thumbnail grid over `<model>/lora/`, plus Civitai import. */
 export function LoraPicker({
 	model,
@@ -42,6 +36,7 @@ export function LoraPicker({
 	const [token, setToken] = useState("")
 	const [busy, setBusy] = useState(false)
 	const [msg, setMsg] = useState("")
+	const [imgErr, setImgErr] = useState<Set<string>>(new Set())
 
 	const refresh = useCallback(async () => {
 		try {
@@ -142,7 +137,7 @@ export function LoraPicker({
 					{available.map((l) => {
 						const w = weightOf(l.name)
 						const on = w !== undefined
-						const img = l.meta?.image
+						const hasImg = !!l.meta?.image && !imgErr.has(l.name)
 						const label = l.meta?.name ?? l.name
 						const triggers = l.meta?.trigger ?? []
 						return (
@@ -153,8 +148,13 @@ export function LoraPicker({
 									onClick={() => toggle(l.name)}
 									title={label}
 								>
-									{img ? (
-										<img src={thumb(img)} alt={label} loading="lazy" />
+									{hasImg ? (
+										<img
+											src={`/loras/preview?model=${encodeURIComponent(model)}&name=${encodeURIComponent(l.name)}`}
+											alt={label}
+											loading="lazy"
+											onError={() => setImgErr((s) => new Set(s).add(l.name))}
+										/>
 									) : (
 										<span className="lora-noimg">{label.slice(0, 2)}</span>
 									)}

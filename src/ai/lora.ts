@@ -183,6 +183,66 @@ async function fetchFollow(url: string, maxHops = 5): Promise<Response> {
 	throw new Error(`too many redirects (>${maxHops})`)
 }
 
+/** Rewrite a Civitai CDN image URL to a fixed-width, non-animated thumbnail (cheaper to store). */
+function civitaiThumb(url: string, width: number): string {
+	return url.replace(/\/(original=true|width=\d+[^/]*|anim=[^/]*)\//, `/width=${width},anim=false/`)
+}
+
+const PREVIEW_MIME: Record<string, string> = { jpg: "image/jpeg", webp: "image/webp", png: "image/png", gif: "image/gif" }
+const MIME_PREVIEW: Record<string, string> = { "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/gif": "gif" }
+
+function previewExt(file: string): string {
+	return file.slice(file.lastIndexOf(".") + 1).toLowerCase()
+}
+
+/** Find an existing `<name>.preview.*` file in a lora dir. */
+async function findPreview(dir: string, name: string): Promise<string | null> {
+	try {
+		const files = await readdir(dir)
+		return files.find((f) => f.startsWith(`${name}.preview.`)) ?? null
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Resolve a LoRA's local preview image, downloading + caching it next to the file the first time
+ * (from the sidecar's `image` URL). Returns the on-disk path + mime, or null if there's no image.
+ * This is what makes previews fast: after the first hit they're served straight from disk.
+ */
+export async function ensurePreview(
+	model: ModelId,
+	name: string,
+	config?: Partial<DyfuzorConfig>,
+): Promise<{ path: string; mime: string } | null> {
+	if (/[/\\]|\.\./.test(name)) return null
+	const cfg: DyfuzorConfig = { ...defaultConfig, ...config }
+	const dir = models[model].resolveLoraDir(cfg)
+	const existing = await findPreview(dir, name)
+	if (existing) return { path: `${dir}/${existing}`, mime: PREVIEW_MIME[previewExt(existing)] ?? "image/jpeg" }
+
+	const sidecar = Bun.file(`${dir}/${name}.json`)
+	if (!(await sidecar.exists())) return null
+	let url: unknown
+	try {
+		url = ((await sidecar.json()) as { image?: unknown }).image
+	} catch {
+		return null
+	}
+	if (typeof url !== "string" || !url) return null
+	try {
+		const res = await fetchFollow(civitaiThumb(url, 512))
+		if (!res.ok) return null
+		const mime = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0] ?? "image/jpeg"
+		const ext = MIME_PREVIEW[mime] ?? "jpg"
+		const path = `${dir}/${name}.preview.${ext}`
+		await Bun.write(path, await res.arrayBuffer())
+		return { path, mime }
+	} catch {
+		return null
+	}
+}
+
 async function getJson(url: string, token?: string): Promise<unknown> {
 	const res = await fetch(url, { headers: civitaiHeaders(token) })
 	if (!res.ok) throw new Error(`Civitai API ${res.status} for ${url}`)
@@ -303,6 +363,8 @@ export async function importFromCivitai(
 	const name = stripExt(meta.file)
 	await Bun.write(`${dir}/${name}.json`, JSON.stringify(meta, null, 2))
 	opts.onLog?.(`saved ${filePath} (+ ${name}.json)`)
+	// Cache the preview image next to the file so the panel never has to hit Civitai's CDN.
+	if (meta.image) await ensurePreview(model, name, opts.config).catch(() => {})
 
 	const compatible =
 		def.baseModel === undefined ||

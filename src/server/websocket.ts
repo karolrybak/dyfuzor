@@ -8,7 +8,7 @@ import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
 import { buildCatalog } from "../ai/catalog.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
-import { deleteLora, importFromCivitai, listLoras } from "../ai/lora.ts"
+import { deleteLora, ensurePreview, importFromCivitai, listLoras } from "../ai/lora.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
 import { type ModelId, modelIds } from "../ai/types.ts"
 import {
@@ -482,6 +482,19 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 				if (req.method !== "POST") return apiError(`use POST for /send-to-chat`, 405)
 				log(`http ${req.method} ${rawPath}`)
 				return handleSendToChat(req, matrixBot, log)
+			}
+			// Local LoRA preview image (downloaded + cached from Civitai on first request).
+			if (path === "/loras/preview") {
+				if (req.method !== "GET") return apiError(`use GET for /loras/preview`, 405)
+				const params = new URL(req.url).searchParams
+				const model = params.get("model")
+				const name = params.get("name")
+				if (!isModelId(model) || !name) return apiError("need model and name")
+				const preview = await ensurePreview(model, name, options.config)
+				if (!preview) return new Response("no preview", { status: 404 })
+				return new Response(Bun.file(preview.path), {
+					headers: { "content-type": preview.mime, "cache-control": "max-age=86400" },
+				})
 			}
 			// LoRA management: list a model's LoRAs, or import one from Civitai.
 			if (path === "/loras" || path === "/loras/import") {
