@@ -16,7 +16,7 @@ import {
 } from "../schema/websocket.ts"
 import { BrowserAgentHub } from "./browser-agent.ts"
 import { type ClipboardOptions, startClipboardWatcher } from "./clipboard.ts"
-import { type Runner, handleChatCompletion, listModels } from "./openai.ts"
+import { type Runner, apiError, handleChatCompletion, listModels } from "./openai.ts"
 import { type Logger, createLogger } from "./log.ts"
 import { type MatrixOptions, hasMatrixCreds, startMatrixBot } from "./matrix.ts"
 import { enqueue } from "./queue.ts"
@@ -44,6 +44,8 @@ export interface ServeOptions {
 	quiet?: boolean
 	/** `-vv`: additionally log every full incoming request (base64 image data redacted). */
 	verbose?: boolean
+	/** Override the llama context size (`-c`) for every completion. Env: `DYFUZOR_LLAMA_CTX`. */
+	llamaCtx?: number
 }
 
 /** Redact ONLY base64 image data URLs (can be MBs) — everything else (prompts, schemas) stays full. */
@@ -261,6 +263,7 @@ async function runComplete(
 	if (a.temperature !== undefined) co.temperature = a.temperature
 	if (a.maxTokens !== undefined) co.maxTokens = a.maxTokens
 	if (a.seed !== undefined) co.seed = a.seed
+	if (opts.llamaCtx !== undefined) co.ctxSize = opts.llamaCtx
 	if (opts.config) co.config = opts.config
 	const r = await complete(co) // throws on an unknown model id → surfaced as an API error
 	return { text: r.text, json: r.json, tokens: r.tokens }
@@ -331,17 +334,33 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 		port: options.port ?? 8787,
 		...(options.hostname !== undefined ? { hostname: options.hostname } : {}),
 		async fetch(req, server): Promise<Response | undefined> {
-			const path = new URL(req.url).pathname
+			// Normalise the path so routing tolerates a trailing slash and a missing `/v1` prefix
+			// (clients differ on whether the base URL already includes `/v1`).
+			const rawPath = new URL(req.url).pathname
+			const path = rawPath !== "/" ? rawPath.replace(/\/+$/, "") : rawPath
 			// The Tampermonkey browser agent connects here; everything else is a protocol client.
 			if (path === "/tm-agent") {
 				if (server.upgrade(req, { data: { kind: "agent" } })) return undefined
 				return new Response("expected a websocket", { status: 426 })
 			}
-			// OpenAI-compatible HTTP API.
-			if (path === "/v1/chat/completions" && req.method === "POST") {
-				return handleChatCompletion(req, (a) => runComplete(a, hub, options))
+			// OpenAI-compatible HTTP API. Accept with or without the `/v1` prefix.
+			const isChat = path === "/v1/chat/completions" || path === "/chat/completions"
+			const isModels = path === "/v1/models" || path === "/models"
+			if (isChat || isModels) {
+				log(`http ${req.method} ${rawPath}`)
+				if (isChat) {
+					if (req.method !== "POST")
+						return apiError(`use POST for ${path} (got ${req.method})`, 405)
+					return handleChatCompletion(req, (a) => runComplete(a, hub, options), log)
+				}
+				if (req.method !== "GET") return apiError(`use GET for ${path} (got ${req.method})`, 405)
+				return listModels()
 			}
-			if (path === "/v1/models" && req.method === "GET") return listModels()
+			// Any other `/v1/*` path is an API miss — answer JSON, never the HTML panel.
+			if (path.startsWith("/v1/")) {
+				log(`http ${req.method} ${rawPath} → 404 (no such API route)`)
+				return apiError(`no such route: ${path}`, 404, "not_found")
+			}
 			if (server.upgrade(req, { data: { kind: "client" } })) return undefined
 			// Otherwise serve the built web panel (single-page app) from `web/dist`.
 			if (path.includes("..")) return new Response("forbidden", { status: 403 })
@@ -436,5 +455,9 @@ if (import.meta.main) {
 	const matrix = process.env["DYFUZOR_MATRIX"] !== "0"
 	// `-vv` (or DYFUZOR_VERBOSE=1) also dumps full incoming requests.
 	const verbose = process.argv.includes("-vv") || process.env["DYFUZOR_VERBOSE"] === "1"
-	startServer({ port, clipboard, matrix, verbose })
+	// Override the llama context for every completion, e.g. `DYFUZOR_LLAMA_CTX=16384 bun run serve`.
+	const ctxEnv = Number(process.env["DYFUZOR_LLAMA_CTX"])
+	const opts: ServeOptions = { port, clipboard, matrix, verbose }
+	if (Number.isFinite(ctxEnv) && ctxEnv > 0) opts.llamaCtx = ctxEnv
+	startServer(opts)
 }

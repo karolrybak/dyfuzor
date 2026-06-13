@@ -32,6 +32,10 @@ export interface LlamaModelDefaults {
 	gpuLayers: number
 	/** `-c` context size; omit for the model default. Vision models pin this to fit VRAM. */
 	ctxSize?: number
+	/** Enable flash attention (`-fa on`) — shrinks the attention buffer, fits more context. */
+	flashAttn?: boolean
+	/** Quantise the KV cache (`-ctk`/`-ctv`, e.g. `q8_0`) — halves KV memory for long context. */
+	kvQuant?: string
 }
 
 export interface LlamaModelDef {
@@ -79,8 +83,9 @@ export const llamaModels: Record<LlamaModelId, LlamaModelDef> = {
 		resolveFile: (cfg) =>
 			`${cfg.modelsDir}/gemma4/gemma-4-12B-it-qat-q4_0-uncensored-heretic-Q4_0.gguf`,
 		needsJinja: true,
-		// 12B Q4 (~7 GB) + KV cache must fit 12 GB; pin context like the VL model.
-		defaults: { ...baseDefaults, ctxSize: 4096 },
+		// Agent clients (Copilot, etc.) send 5k+ token system prompts, so give a roomy context.
+		// 32k + flash-attn + q8 KV peaks at ~9.8 GB on a 12 GB card — fits with headroom.
+		defaults: { ...baseDefaults, ctxSize: 32768, flashAttn: true, kvQuant: "q8_0" },
 	},
 	"qwen3-vl-8b": {
 		id: "qwen3-vl-8b",

@@ -25,6 +25,8 @@ export interface CompleteOptions {
 	system?: string
 	/** Token budget (`-n`); overrides the model default. */
 	maxTokens?: number
+	/** Context size (`-c`); overrides the model default. Raise it for long agent prompts. */
+	ctxSize?: number
 	/** Sampling temperature; overrides the model default. */
 	temperature?: number
 	/** Omit for a random seed. */
@@ -85,12 +87,16 @@ function tail(text: string, lines: number): string {
  *   what follows the closing `<channel|>` marker.
  */
 function cleanOutput(stdout: string): string {
-	return stdout
+	let s = stdout
 		.replace(/\n>\s*EOF by user[\s\S]*$/i, "")
 		.replace(/\s*\[end of text\]\s*$/i, "")
 		.replace(/<think>[\s\S]*?<\/think>/gi, "")
 		.replace(/<\|channel>[\s\S]*?<channel\|>/gi, "")
-		.trim()
+	// A reasoning block left unclosed (generation hit the token budget mid-thought) — drop it
+	// rather than leak the raw control markers into the answer.
+	const open = s.search(/<think>|<\|channel>/i)
+	if (open !== -1) s = s.slice(0, open)
+	return s.trim()
 }
 
 /** Extract the first balanced JSON value ({…} or […]) from `text`, or undefined. */
@@ -183,7 +189,10 @@ export async function complete(options: CompleteOptions): Promise<CompleteResult
 		"--temp",
 		String(options.temperature ?? d.temperature),
 	)
-	if (d.ctxSize !== undefined) argv.push("-c", String(d.ctxSize))
+	const ctxSize = options.ctxSize ?? d.ctxSize
+	if (ctxSize !== undefined) argv.push("-c", String(ctxSize))
+	if (d.flashAttn) argv.push("-fa", "on")
+	if (d.kvQuant !== undefined) argv.push("-ctk", d.kvQuant, "-ctv", d.kvQuant)
 	if (options.seed !== undefined) argv.push("--seed", String(options.seed))
 	if (options.extraArgs) argv.push(...options.extraArgs)
 

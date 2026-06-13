@@ -49,7 +49,7 @@ function json(body: unknown, status = 200): Response {
 		headers: { "content-type": "application/json" },
 	})
 }
-function apiError(message: string, status = 400, type = "invalid_request_error"): Response {
+export function apiError(message: string, status = 400, type = "invalid_request_error"): Response {
 	return json({ error: { message, type } }, status)
 }
 
@@ -295,18 +295,27 @@ function autoJson(mode: ToolMode, json: unknown, text: string): unknown {
 	}
 }
 
-/** Handle `POST /v1/chat/completions`. */
-export async function handleChatCompletion(req: Request, run: Runner): Promise<Response> {
+/** Handle `POST /v1/chat/completions`. `log` (optional) traces the request and any upstream error. */
+export async function handleChatCompletion(
+	req: Request,
+	run: Runner,
+	log?: (msg: string) => void,
+): Promise<Response> {
 	let body: ChatRequest
 	try {
 		body = (await req.json()) as ChatRequest
 	} catch {
+		log?.("chat ✗ invalid JSON body")
 		return apiError("invalid JSON body")
 	}
 	if (typeof body.model !== "string") return apiError("missing 'model'")
 	if (!Array.isArray(body.messages) || body.messages.length === 0) {
 		return apiError("missing 'messages'")
 	}
+	log?.(
+		`chat ▶ model=${body.model} msgs=${body.messages.length} ` +
+			`stream=${body.stream ?? false} tools=${body.tools?.length ?? 0}`,
+	)
 
 	const { system, prompt } = messagesToPrompt(body.messages)
 	const c = buildConstraint(body)
@@ -332,7 +341,9 @@ export async function handleChatCompletion(req: Request, run: Runner): Promise<R
 			const { message, finish } = toMessage(c, r.text, autoJson(c.mode, r.json, r.text))
 			return streamBuffered(body.model, message, finish)
 		} catch (err) {
-			return apiError(err instanceof Error ? err.message : String(err), 502, "upstream_error")
+			const msg = err instanceof Error ? err.message : String(err)
+			log?.(`chat ✗ upstream error: ${msg.split("\n")[0] ?? msg}`)
+			return apiError(msg, 502, "upstream_error")
 		}
 	}
 
@@ -340,7 +351,9 @@ export async function handleChatCompletion(req: Request, run: Runner): Promise<R
 	try {
 		result = await run(args)
 	} catch (err) {
-		return apiError(err instanceof Error ? err.message : String(err), 502, "upstream_error")
+		const msg = err instanceof Error ? err.message : String(err)
+		log?.(`chat ✗ upstream error: ${msg.split("\n")[0] ?? msg}`)
+		return apiError(msg, 502, "upstream_error")
 	}
 	const { message, finish } = toMessage(c, result.text, autoJson(c.mode, result.json, result.text))
 	const completionTokens = result.tokens ?? 0

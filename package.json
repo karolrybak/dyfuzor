@@ -16,6 +16,7 @@
 		"bot": "bun run src/server/matrix.ts",
 		"complete": "bun run src/ai/llama.ts",
 		"ws:client": "bun run examples/ws-client.ts",
+		"build": "bun run --cwd web build",
 		"web:dev": "bun run --cwd web dev",
 		"web:build": "bun run --cwd web build",
 		"web:typecheck": "bun run --cwd web typecheck"
