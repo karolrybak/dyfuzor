@@ -4,8 +4,10 @@ import type { ClientRequest } from "../../src/schema/websocket.ts"
 import { type LoraSel, LoraPicker } from "./LoraPicker.tsx"
 import { abortAll, fileToDataUrl, runOverWs } from "./ws-client.ts"
 
-const SIZES = { small: 512, medium: 1024, large: 1536 } as const
-type Size = keyof typeof SIZES
+// Quick presets; the W/H inputs are freely editable (any multiple of 16, 16–2048).
+const SIZE_PRESETS = [512, 768, 1024, 1536] as const
+/** Snap to a multiple of 16, clamped to the sd.cpp-supported range. */
+const snap16 = (n: number) => Math.max(16, Math.min(2048, Math.round(n / 16) * 16))
 
 type Result = { kind: "image"; url: string } | { kind: "text"; text: string } | null
 
@@ -15,8 +17,14 @@ export function Panel() {
 	const [tasks, setTasks] = useState<CatalogTask[] | null>(null)
 	const [task, setTask] = useState<string>("")
 	const [model, setModel] = useState<string>("")
-	const [size, setSize] = useState<Size>("medium")
+	const [width, setWidth] = useState(1024)
+	const [height, setHeight] = useState(1024)
 	const [prompt, setPrompt] = useState("")
+	const [negative, setNegative] = useState("")
+	// Empty string = "use the model default" (the server fills it in).
+	const [seed, setSeed] = useState("")
+	const [steps, setSteps] = useState("")
+	const [cfg, setCfg] = useState("")
 	const [schema, setSchema] = useState("")
 	const [maxTokens, setMaxTokens] = useState(512)
 	const [image, setImage] = useState<string | null>(null)
@@ -76,18 +84,25 @@ export function Panel() {
 			def.output === "image"
 				? { type: "generate", model, prompt }
 				: { type: "complete", model, prompt }
-		// Only plain text-to-image takes a size; edit derives it from the reference image.
+		// Only plain text-to-image takes an explicit size; edit derives it from the reference image.
 		if (def.id === "generate") {
-			req.width = SIZES[size]
-			req.height = SIZES[size]
+			req.width = width
+			req.height = height
 		}
 		if (def.id === "edit" && image) req.refImages = image
 		if (def.id === "vision" && image) req.image = image
 		if (def.supportsLoras && loras.length) req.loras = loras
+		// Optional per-generation overrides (blank → server uses the model default).
+		if (def.output === "image") {
+			if (seed.trim() !== "" && Number.isFinite(Number(seed))) req.seed = Number(seed)
+			if (steps.trim() !== "") req.steps = Number(steps)
+			if (cfg.trim() !== "") req.cfgScale = Number(cfg)
+			if (negative.trim()) req.negativePrompt = negative.trim()
+		}
 		if (def.supportsSchema && schema.trim()) req.schema = schema.trim()
 		if (def.output === "text") req.maxTokens = maxTokens
 		return req as unknown as ClientRequest
-	}, [def, model, prompt, size, image, loras, schema, maxTokens])
+	}, [def, model, prompt, width, height, image, loras, seed, steps, cfg, negative, schema, maxTokens])
 
 	const run = useCallback(async () => {
 		if (!def) return
@@ -149,21 +164,65 @@ export function Panel() {
 						))}
 					</select>
 				</label>
-				<label>
-					<span>size</span>
-					<select
-						value={size}
-						disabled={def.id !== "generate"}
-						onChange={(e) => setSize(e.target.value as Size)}
-					>
-						{(Object.keys(SIZES) as Size[]).map((s) => (
-							<option key={s} value={s}>
-								{s} ({SIZES[s]}²)
-							</option>
-						))}
-					</select>
-				</label>
 			</div>
+
+			{def.id === "generate" && (
+				<div className="dims">
+					<div className="dim-inputs">
+						<label>
+							<span>width</span>
+							<input
+								type="number"
+								min={16}
+								max={2048}
+								step={16}
+								value={width}
+								onChange={(e) => setWidth(Number(e.target.value) || 16)}
+								onBlur={(e) => setWidth(snap16(Number(e.target.value) || 16))}
+							/>
+						</label>
+						<span className="dim-x">×</span>
+						<label>
+							<span>height</span>
+							<input
+								type="number"
+								min={16}
+								max={2048}
+								step={16}
+								value={height}
+								onChange={(e) => setHeight(Number(e.target.value) || 16)}
+								onBlur={(e) => setHeight(snap16(Number(e.target.value) || 16))}
+							/>
+						</label>
+						<button
+							type="button"
+							className="dim-swap"
+							title="swap width / height"
+							onClick={() => {
+								setWidth(height)
+								setHeight(width)
+							}}
+						>
+							⇄
+						</button>
+					</div>
+					<div className="presets">
+						{SIZE_PRESETS.map((s) => (
+							<button
+								key={s}
+								type="button"
+								className={width === s && height === s ? "on" : ""}
+								onClick={() => {
+									setWidth(s)
+									setHeight(s)
+								}}
+							>
+								{s}²
+							</button>
+						))}
+					</div>
+				</div>
+			)}
 
 			{def.needsImage && (
 				// biome-ignore lint/a11y/noStaticElementInteractions: drop zone is a convenience target
@@ -197,6 +256,51 @@ export function Panel() {
 				value={prompt}
 				onChange={(e) => setPrompt(e.target.value)}
 			/>
+
+			{def.output === "image" && (
+				<>
+					<textarea
+						className="prompt negative"
+						placeholder="negative prompt (optional)…"
+						value={negative}
+						onChange={(e) => setNegative(e.target.value)}
+					/>
+					<div className="genrow">
+						<label>
+							<span>seed</span>
+							<input
+								type="number"
+								placeholder="random"
+								value={seed}
+								onChange={(e) => setSeed(e.target.value)}
+							/>
+						</label>
+						<label>
+							<span>steps</span>
+							<input
+								type="number"
+								min={1}
+								max={100}
+								placeholder="default"
+								value={steps}
+								onChange={(e) => setSteps(e.target.value)}
+							/>
+						</label>
+						<label>
+							<span>cfg</span>
+							<input
+								type="number"
+								min={0}
+								max={20}
+								step={0.5}
+								placeholder="default"
+								value={cfg}
+								onChange={(e) => setCfg(e.target.value)}
+							/>
+						</label>
+					</div>
+				</>
+			)}
 
 			{def.supportsLoras && (
 				<LoraPicker
