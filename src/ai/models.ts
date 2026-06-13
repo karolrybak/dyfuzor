@@ -70,7 +70,27 @@ export const models: Record<ModelId, ModelDef> = {
 			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-4B-Q5_K_M.gguf`,
 		}),
 		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-4b/lora`,
-		baseModel: "Flux.1 D",
+		baseModel: "Flux.2 Klein 4B",
+		defaults: {
+			steps: 4,
+			cfgScale: 1.0,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+		},
+	},
+	"klein-9b": {
+		id: "klein-9b",
+		task: "generate",
+		promptKind: "text",
+		description: "FLUX.2-klein-9B (Q4_K_M) — larger klein, sharper detail; slower, tighter VRAM",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/flux2-klein-9b/flux-2-klein-9b-Q4_K_M.gguf`,
+			vae: flux2Vae(cfg),
+			// 9B pairs with the larger Qwen3-VL-8B encoder; the 4B's Qwen3-4B has the wrong hidden dim.
+			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-9b/lora`,
+		baseModel: "Flux.2 Klein 9B",
 		defaults: {
 			steps: 4,
 			cfgScale: 1.0,
