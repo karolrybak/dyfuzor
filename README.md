@@ -16,7 +16,7 @@ builds the right argv and shells out to the local binaries.
 bun install
 bun run build      # build the web panel → web/dist
 bun run serve      # UI + WebSocket + HTTP API on http://localhost:8787
-                   #   DYFUZOR_CLIPBOARD=0 / DYFUZOR_MATRIX=0 to disable either
+                   #   DYFUZOR_MATRIX=0 to disable the bot
                    #   DYFUZOR_PORT, DYFUZOR_LLAMA_CTX, DYFUZOR_VERBOSE (or `-vv`)
 ```
 
@@ -123,7 +123,7 @@ systemd timer (see the `dyfuzor-daily.service`/`.timer` units).
 ## Scripts
 
 ```sh
-bun run serve        # UI + WS + HTTP API on :8787 (+ clipboard + Matrix bot)
+bun run serve        # UI + WS + HTTP API on :8787 (+ Matrix bot)
 bun run build        # build the web panel (alias of web:build)
 bun run web:dev      # panel with HMR (talks to the WS on :8787 — run serve too)
 bun run bot          # Matrix bot only (standalone)

@@ -38,8 +38,6 @@ export {
 export type { Catalog, CatalogModel, CatalogTask, TaskId } from "./schema/catalog.ts"
 export { startServer } from "./server/websocket.ts"
 export type { ServeOptions } from "./server/websocket.ts"
-export { startClipboardWatcher } from "./server/clipboard.ts"
-export type { ClipboardOptions, ClipboardWatchEvent } from "./server/clipboard.ts"
 export { hasMatrixCreds, matchTrigger, startMatrixBot } from "./server/matrix.ts"
 export type { MatchFn, MatrixBotEvent, MatrixOptions } from "./server/matrix.ts"
 export { enqueue } from "./server/queue.ts"

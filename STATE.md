@@ -38,10 +38,12 @@ the core architecture). What's new since:
   inpaint mask painter (`MaskPainter.tsx`); LoRA picker (thumbnails/weight/triggers/import/delete);
   send-to-chat box.
 - **OpenAI `/v1`** endpoint with tool calling + SSE streaming (`server/openai.ts`).
+- **Removed**: the Wayland clipboard watcher (`server/clipboard.ts`, `DYFUZOR_CLIPBOARD`) — dropped
+  as unused; the panel still uses the *browser* clipboard (copy JSON / paste image).
 
 The 2026-06-12 handoff below documents the still-current core (schema/ai/server split, generate/
-complete, WS server, clipboard, Matrix E2EE, Excalidraw scene mapping). Treat any "Open / next"
-items there as historical — most are now done.
+complete, WS server, Matrix E2EE, Excalidraw scene mapping). Treat any "Open / next" items there
+as historical — most are now done, and the clipboard watcher it describes has been removed.
 
 ---
 
@@ -170,8 +172,8 @@ server + triggers + infra. `src/index.ts` is the barrel (public API; external
 ```sh
 bun install
 bun run web:build    # build the control panel → web/dist (serve it on /)
-bun run serve        # WS + web panel on http://localhost:8787 + clipboard + Matrix bot
-                     #   DYFUZOR_CLIPBOARD=0 / DYFUZOR_MATRIX=0 to disable either
+bun run serve        # WS + web panel on http://localhost:8787 + Matrix bot
+                     #   DYFUZOR_MATRIX=0 to disable the bot
 bun run serve -vv    # + dump every full incoming request (base64 redacted)
 bun run web:dev      # panel with HMR (talks to the WS on :8787 — run serve too)
 bun run bot          # Matrix bot only (standalone)

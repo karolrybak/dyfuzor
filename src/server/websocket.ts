@@ -18,7 +18,6 @@ import {
 	type ServerMessage,
 } from "../schema/websocket.ts"
 import { BrowserAgentHub } from "./browser-agent.ts"
-import { type ClipboardOptions, startClipboardWatcher } from "./clipboard.ts"
 import { type Runner, apiError, handleChatCompletion, listModels } from "./openai.ts"
 import { type Logger, createLogger } from "./log.ts"
 import {
@@ -44,8 +43,6 @@ export interface ServeOptions {
 	config?: Partial<DyfuzorConfig>
 	/** Directory for transient output files (default: OS tmpdir). */
 	tmpDir?: string
-	/** Also watch the Wayland clipboard for `dyfuzor://…` prompts. */
-	clipboard?: boolean | ClipboardOptions
 	/** Also run the Matrix bot (`!dyfuzor …` → image). Needs credentials (see `matrix.ts`). */
 	matrix?: boolean | MatrixOptions
 	/** Silence the timestamped server logs. */
@@ -386,23 +383,6 @@ function parseRequest(raw: string | Buffer): ClientRequest | { error: string } {
 	return out
 }
 
-function armClipboard(options: ServeOptions, log: Logger): void {
-	if (!options.clipboard) return
-	const clip: ClipboardOptions =
-		typeof options.clipboard === "object" ? { ...options.clipboard } : {}
-	if (clip.config === undefined && options.config) clip.config = options.config
-	if (clip.tmpDir === undefined && options.tmpDir !== undefined) clip.tmpDir = options.tmpDir
-	if (clip.onEvent === undefined) {
-		clip.onEvent = (event) => {
-			if (event.type === "match") log(`clipboard ← ${promptSummary(event.prompt)}`)
-			else if (event.type === "done") log(`clipboard ✓ copied image (${event.totalSec}s)`)
-			else log(`clipboard ✗ ${event.message.split("\n")[0] ?? event.message}`)
-		}
-	}
-	startClipboardWatcher(clip)
-	log('clipboard watcher armed — copy "dyfuzor://your prompt" to generate')
-}
-
 function armMatrix(
 	options: ServeOptions,
 	log: Logger,
@@ -609,7 +589,6 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 	})
 
 	log(`listening on ws://localhost:${server.port}`)
-	armClipboard(options, log)
 	armMatrix(options, log, (handle) => {
 		matrixBot = handle
 	})
@@ -618,13 +597,12 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 
 if (import.meta.main) {
 	const port = Number(process.env["DYFUZOR_PORT"] ?? 8787)
-	const clipboard = process.env["DYFUZOR_CLIPBOARD"] !== "0"
 	const matrix = process.env["DYFUZOR_MATRIX"] !== "0"
 	// `-vv` (or DYFUZOR_VERBOSE=1) also dumps full incoming requests.
 	const verbose = process.argv.includes("-vv") || process.env["DYFUZOR_VERBOSE"] === "1"
 	// Override the llama context for every completion, e.g. `DYFUZOR_LLAMA_CTX=16384 bun run serve`.
 	const ctxEnv = Number(process.env["DYFUZOR_LLAMA_CTX"])
-	const opts: ServeOptions = { port, clipboard, matrix, verbose }
+	const opts: ServeOptions = { port, matrix, verbose }
 	if (Number.isFinite(ctxEnv) && ctxEnv > 0) opts.llamaCtx = ctxEnv
 	startServer(opts)
 }
