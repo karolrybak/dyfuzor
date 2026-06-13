@@ -1,4 +1,5 @@
 import { mkdir, readdir } from "node:fs/promises"
+import type { LoraEntry, LoraMeta } from "./lora-types.ts"
 import { type DyfuzorConfig, defaultConfig, models } from "./models.ts"
 import type { ModelId } from "./types.ts"
 
@@ -8,41 +9,12 @@ import type { ModelId } from "./types.ts"
  * may have a sibling `<name>.json` sidecar holding the Civitai metadata (trigger words, base
  * model, suggested strength, preview image). Mirrors the Python `civitai/install.py`, but uses
  * the official REST API (`/api/v1/model-versions/{id}`) instead of scraping `__NEXT_DATA__`.
+ *
+ * The `LoraEntry`/`LoraMeta` shapes live in the dependency-free `lora-types.ts` so browser code
+ * can import them without pulling in this filesystem-backed module.
  */
 
-/** Distilled metadata stored next to a LoRA file as `<name>.json`. */
-export interface LoraMeta {
-	/** Civitai AIR URN, e.g. `urn:air:flux1:lora:civitai:123@456`. */
-	air?: string
-	/** Model (not version) display name. */
-	name: string
-	/** Version display name, e.g. "v2.0". */
-	versionName?: string
-	/** Civitai base-model family, e.g. `Flux.1 D` — used for compatibility hints. */
-	baseModel?: string
-	/** Trigger / activation words. */
-	trigger: string[]
-	/** Suggested strength from the uploader (defaults to 1). */
-	strength: number
-	/** The downloaded file name (with extension). */
-	file: string
-	/** Preview image URL. */
-	image?: string
-	description?: string
-	source: "civitai"
-	modelId?: number
-	versionId?: number
-	/** ISO timestamp; supplied by the caller (the workflow runtime has no clock). */
-	importedAt?: string
-}
-
-/** A LoRA on disk: its bare name (used in `<lora:name:weight>`) and any sidecar metadata. */
-export interface LoraEntry {
-	/** File name without extension — what goes in the prompt tag. */
-	name: string
-	file: string
-	meta: LoraMeta | undefined
-}
+export type { LoraEntry, LoraMeta } from "./lora-types.ts"
 
 const LORA_EXTS = [".safetensors", ".ckpt", ".gguf", ".pt"]
 

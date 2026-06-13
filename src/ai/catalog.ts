@@ -1,48 +1,16 @@
+import type { Catalog, CatalogModel, CatalogTask, TaskId } from "../schema/catalog.ts"
 import { llamaModels } from "./llama-models.ts"
 import { type LoraEntry, listLoras } from "./lora.ts"
 import { type DyfuzorConfig, models } from "./models.ts"
 import { type ModelId, modelIds } from "./types.ts"
 
 /**
- * The server's authoritative capability catalog: which models serve each task, plus the LoRAs
- * installed for every image model. A client fetches this once (`GET /catalog`) and builds its
- * task/model/LoRA selectors from it — so adding a model or importing a LoRA on the server can
+ * Builds the server's authoritative capability catalog: which models serve each task, plus the
+ * LoRAs installed for every image model. A client fetches this once (`GET /catalog`) and builds
+ * its task/model/LoRA selectors from it — so adding a model or importing a LoRA on the server can
  * never desync the client. Derived entirely from the model registries (no hand-kept duplicate).
+ * The wire types live in `../schema/catalog.ts`.
  */
-
-export type TaskId = "generate" | "edit" | "vision" | "complete"
-
-/** One selectable model within a task. Image-only and llama-only fields are filled as relevant. */
-export interface CatalogModel {
-	id: string
-	description: string
-	/** Image models: `text` takes a plain prompt, `json` takes an Ideogram object. */
-	promptKind?: "text" | "json"
-	/** Image models: the Civitai base-model family LoRAs must match (when known). */
-	baseModel?: string
-	/** Llama models: accepts an input image (vision / multimodal). */
-	vision?: boolean
-}
-
-export interface CatalogTask {
-	id: TaskId
-	/** Human label, e.g. `generate · text → image`. */
-	label: string
-	output: "image" | "text"
-	/** Requires an input image (edit / vision). */
-	needsImage: boolean
-	/** Accepts an optional JSON schema to constrain the output. */
-	supportsSchema: boolean
-	/** Accepts LoRAs (sd.cpp image tasks). */
-	supportsLoras: boolean
-	models: CatalogModel[]
-}
-
-export interface Catalog {
-	tasks: CatalogTask[]
-	/** Installed LoRAs keyed by image-model id (the same entries `GET /loras` returns). */
-	loras: Record<string, LoraEntry[]>
-}
 
 const TASK_META: Record<TaskId, Omit<CatalogTask, "models">> = {
 	generate: {

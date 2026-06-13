@@ -1,50 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { CatalogTask } from "../../src/schema/catalog.ts"
 import type { ClientRequest } from "../../src/schema/websocket.ts"
 import { type LoraSel, LoraPicker } from "./LoraPicker.tsx"
 import { abortAll, fileToDataUrl, runOverWs } from "./ws-client.ts"
-
-type Task = "generate" | "edit" | "vision" | "complete"
-
-interface TaskDef {
-	label: string
-	models: string[]
-	/** Does this task take an input image? */
-	image: boolean
-	output: "image" | "text"
-	/** Show the optional JSON-schema field? */
-	schema: boolean
-}
-
-const TASKS: Record<Task, TaskDef> = {
-	generate: {
-		label: "generate · text → image",
-		models: ["klein-4b", "ideogram4-q4", "ideogram4-q8", "wai-anima"],
-		image: false,
-		output: "image",
-		schema: false,
-	},
-	edit: {
-		label: "edit · image + text → image",
-		models: ["flux-kontext"],
-		image: true,
-		output: "image",
-		schema: false,
-	},
-	vision: {
-		label: "vision · image + text → JSON",
-		models: ["qwen3-vl-8b"],
-		image: true,
-		output: "text",
-		schema: true,
-	},
-	complete: {
-		label: "complete · text → JSON",
-		models: ["qwen3.5-4b", "qwen3.5-2b", "qwen3.5-9b", "qwen2.5-coder-7b", "gemma4-12b", "browser"],
-		image: false,
-		output: "text",
-		schema: true,
-	},
-}
 
 const SIZES = { small: 512, medium: 1024, large: 1536 } as const
 type Size = keyof typeof SIZES
@@ -52,8 +10,11 @@ type Size = keyof typeof SIZES
 type Result = { kind: "image"; url: string } | { kind: "text"; text: string } | null
 
 export function Panel() {
-	const [task, setTask] = useState<Task>("generate")
-	const [model, setModel] = useState<string>(TASKS.generate.models[0] ?? "")
+	// The server's /catalog is the single source of truth for tasks → models (and which inputs each
+	// needs). We fetch it once and build every selector from it, so nothing here is hand-kept.
+	const [tasks, setTasks] = useState<CatalogTask[] | null>(null)
+	const [task, setTask] = useState<string>("")
+	const [model, setModel] = useState<string>("")
 	const [size, setSize] = useState<Size>("medium")
 	const [prompt, setPrompt] = useState("")
 	const [schema, setSchema] = useState("")
@@ -61,17 +22,39 @@ export function Panel() {
 	const [image, setImage] = useState<string | null>(null)
 	const [loras, setLoras] = useState<LoraSel[]>([])
 	const [busy, setBusy] = useState(false)
-	const [status, setStatus] = useState("pick a task, type a prompt, run")
+	const [status, setStatus] = useState("loading catalog…")
 	const [result, setResult] = useState<Result>(null)
 	const fileRef = useRef<HTMLInputElement>(null)
 
-	const def = TASKS[task]
+	const def = tasks?.find((t) => t.id === task)
 
-	const chooseTask = useCallback((t: Task) => {
-		setTask(t)
-		setModel(TASKS[t].models[0] ?? "")
-		setResult(null)
+	// Load the catalog on mount and select the first task/model.
+	useEffect(() => {
+		void (async () => {
+			try {
+				const res = await fetch("/catalog")
+				const data = (await res.json()) as { tasks: CatalogTask[] }
+				setTasks(data.tasks)
+				const first = data.tasks[0]
+				if (first) {
+					setTask(first.id)
+					setModel(first.models[0]?.id ?? "")
+				}
+				setStatus("pick a task, type a prompt, run")
+			} catch (err) {
+				setStatus(`failed to load catalog: ${err instanceof Error ? err.message : String(err)}`)
+			}
+		})()
 	}, [])
+
+	const chooseTask = useCallback(
+		(id: string) => {
+			setTask(id)
+			setModel(tasks?.find((t) => t.id === id)?.models[0]?.id ?? "")
+			setResult(null)
+		},
+		[tasks],
+	)
 
 	const loadImage = useCallback(async (file: Blob | undefined) => {
 		if (file && file.type.startsWith("image/")) setImage(await fileToDataUrl(file))
@@ -88,24 +71,27 @@ export function Panel() {
 	}, [loadImage])
 
 	const buildRequest = useCallback((): ClientRequest => {
+		if (!def) throw new Error("no task selected")
 		const req: Record<string, unknown> =
 			def.output === "image"
 				? { type: "generate", model, prompt }
 				: { type: "complete", model, prompt }
-		if (task === "generate") {
+		// Only plain text-to-image takes a size; edit derives it from the reference image.
+		if (def.id === "generate") {
 			req.width = SIZES[size]
 			req.height = SIZES[size]
 		}
-		if (task === "edit" && image) req.refImages = image
-		if (task === "vision" && image) req.image = image
-		if (def.output === "image" && loras.length) req.loras = loras
-		if (def.schema && schema.trim()) req.schema = schema.trim()
+		if (def.id === "edit" && image) req.refImages = image
+		if (def.id === "vision" && image) req.image = image
+		if (def.supportsLoras && loras.length) req.loras = loras
+		if (def.supportsSchema && schema.trim()) req.schema = schema.trim()
 		if (def.output === "text") req.maxTokens = maxTokens
 		return req as unknown as ClientRequest
-	}, [def, task, model, prompt, size, image, loras, schema, maxTokens])
+	}, [def, model, prompt, size, image, loras, schema, maxTokens])
 
 	const run = useCallback(async () => {
-		if (def.image && !image) {
+		if (!def) return
+		if (def.needsImage && !image) {
 			setStatus("this task needs an input image")
 			return
 		}
@@ -132,15 +118,23 @@ export function Panel() {
 		}
 	}, [def, image, buildRequest])
 
+	if (!tasks || !def) {
+		return (
+			<div className="app">
+				<div className="status">{status}</div>
+			</div>
+		)
+	}
+
 	return (
 		<div className="app">
 			<div className="selects">
 				<label>
 					<span>task</span>
-					<select value={task} onChange={(e) => chooseTask(e.target.value as Task)}>
-						{(Object.keys(TASKS) as Task[]).map((t) => (
-							<option key={t} value={t}>
-								{TASKS[t].label}
+					<select value={task} onChange={(e) => chooseTask(e.target.value)}>
+						{tasks.map((t) => (
+							<option key={t.id} value={t.id}>
+								{t.label}
 							</option>
 						))}
 					</select>
@@ -149,8 +143,8 @@ export function Panel() {
 					<span>model</span>
 					<select value={model} onChange={(e) => setModel(e.target.value)}>
 						{def.models.map((m) => (
-							<option key={m} value={m}>
-								{m}
+							<option key={m.id} value={m.id} title={m.description}>
+								{m.id}
 							</option>
 						))}
 					</select>
@@ -159,7 +153,7 @@ export function Panel() {
 					<span>size</span>
 					<select
 						value={size}
-						disabled={task !== "generate"}
+						disabled={def.id !== "generate"}
 						onChange={(e) => setSize(e.target.value as Size)}
 					>
 						{(Object.keys(SIZES) as Size[]).map((s) => (
@@ -171,7 +165,7 @@ export function Panel() {
 				</label>
 			</div>
 
-			{def.image && (
+			{def.needsImage && (
 				// biome-ignore lint/a11y/noStaticElementInteractions: drop zone is a convenience target
 				<div
 					className="drop"
@@ -199,12 +193,12 @@ export function Panel() {
 
 			<textarea
 				className="prompt"
-				placeholder={task === "edit" ? "describe the edit…" : "prompt…"}
+				placeholder={def.id === "edit" ? "describe the edit…" : "prompt…"}
 				value={prompt}
 				onChange={(e) => setPrompt(e.target.value)}
 			/>
 
-			{def.output === "image" && <LoraPicker model={model} value={loras} onChange={setLoras} />}
+			{def.supportsLoras && <LoraPicker model={model} value={loras} onChange={setLoras} />}
 
 			{def.output === "text" && (
 				<label className="numfield">
@@ -221,7 +215,7 @@ export function Panel() {
 				</label>
 			)}
 
-			{def.schema && (
+			{def.supportsSchema && (
 				<textarea
 					className="schema"
 					placeholder="optional JSON schema to constrain the output…"
