@@ -4,11 +4,26 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { MatrixEvent, Room } from "matrix-js-sdk"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
+import { complete } from "../ai/llama.ts"
+import type { LlamaModelId } from "../ai/llama-models.ts"
 import { listLoras } from "../ai/lora.ts"
 import { type DyfuzorConfig, models } from "../ai/models.ts"
+import {
+	chatText as buildChatText,
+	cleanPrompt,
+	fetchOnThisDay,
+	imagePromptInstruction,
+	isDateSpec,
+	parseDate,
+	pickEvent,
+} from "../ai/onthisday.ts"
 import { type ModelId, modelIds } from "../ai/types.ts"
 import { createLogger, type Logger } from "./log.ts"
 import { enqueue } from "./queue.ts"
+
+// Models for the `!dyfuzor today` / date command (coder = no <think> stall; klein-9b = quality).
+const OTD_PROMPT_MODEL = (process.env["DYFUZOR_PROMPT_MODEL"] ?? "qwen2.5-coder-7b") as LlamaModelId
+const OTD_IMAGE_MODEL = (process.env["DYFUZOR_IMAGE_MODEL"] ?? "klein-9b") as ModelId
 
 type Sdk = typeof import("matrix-js-sdk")
 type MatrixClient = ReturnType<Sdk["createClient"]>
@@ -56,6 +71,8 @@ export type BotCommand =
 	| { kind: "listModels" }
 	| { kind: "listLoras"; model: string }
 	| { kind: "generate"; model: string | null; prompt: string; loras: string[] }
+	/** `!dyfuzor today` / `!dyfuzor May 12` — a random Wikipedia "on this day" image. */
+	| { kind: "onThisDay"; spec: string }
 
 export function parseCommand(body: string): BotCommand | null {
 	const t = body.trim()
@@ -81,6 +98,8 @@ export function parseCommand(body: string): BotCommand | null {
 		if (!prompt) return { kind: "listLoras", model: modelName }
 		return { kind: "generate", model: modelName, prompt, loras }
 	}
+	// A bare date spec ("today", "May 12") → on-this-day; anything else is a generation prompt.
+	if (isDateSpec(rest)) return { kind: "onThisDay", spec: rest }
 	return { kind: "generate", model: null, prompt: rest, loras: [] }
 }
 
@@ -93,7 +112,8 @@ const USAGE =
 	"\n\n!dyfuzor <prompt> — quick (default model)\n" +
 	"!dyfuzor@<model> <prompt>\n" +
 	"!dyfuzor@<model>:<lora> <prompt>\n" +
-	"!dyfuzor@<model> — list its LoRAs"
+	"!dyfuzor@<model> — list its LoRAs\n" +
+	"!dyfuzor today  ·  !dyfuzor May 12 — a random Wikipedia 'on this day' image"
 
 function modelsMessage(defaultModel: ModelId): string {
 	const list = generateModels()
@@ -263,6 +283,69 @@ async function runOne(
 	}
 }
 
+/**
+ * `!dyfuzor today` / `<date>`: pick a random Wikipedia "on this day" event, turn it into a prompt
+ * (OTD_PROMPT_MODEL), generate the image (OTD_IMAGE_MODEL), and post the text + image to the room.
+ */
+async function runOnThisDay(
+	client: MatrixClient,
+	roomId: string,
+	spec: string,
+	cfg: RunConfig,
+	emit: (e: MatrixBotEvent) => void,
+): Promise<void> {
+	const file = join(cfg.tmpDir ?? tmpdir(), `dyfuzor-otd-${crypto.randomUUID()}.png`)
+	const date = parseDate(spec, new Date())
+	if (!date) {
+		await client
+			.sendTextMessage(roomId, `dyfuzor ✗ couldn't read the date "${spec}"`)
+			.catch(() => {})
+		return
+	}
+	try {
+		const events = await fetchOnThisDay(date.month, date.day)
+		const ev = pickEvent(events)
+		if (!ev) throw new Error(`no events for ${date.label}`)
+
+		let imagePrompt = ""
+		for (let attempt = 0; attempt < 3 && !imagePrompt; attempt++) {
+			const r = await complete({
+				model: OTD_PROMPT_MODEL,
+				prompt: imagePromptInstruction(ev.text),
+				maxTokens: 300,
+			})
+			imagePrompt = cleanPrompt(r.text)
+		}
+		if (!imagePrompt) imagePrompt = ev.text // fallback: drive straight from the event text
+
+		const opts: GenerateOptions = {
+			model: OTD_IMAGE_MODEL,
+			prompt: imagePrompt,
+			output: file,
+			width: cfg.width,
+			height: cfg.height,
+		}
+		if (cfg.config) opts.config = cfg.config
+		const result = await generate(opts)
+		const bytes = await Bun.file(result.outputPath).bytes()
+		const up = await client.uploadContent(bytes, { type: "image/png", name: "dyfuzor.png" })
+		await client.sendImageMessage(
+			roomId,
+			up.content_uri,
+			{ mimetype: "image/png", w: cfg.width, h: cfg.height, size: bytes.byteLength },
+			"dyfuzor.png",
+		)
+		await client.sendTextMessage(roomId, buildChatText(ev, date.label)).catch(() => {})
+		emit({ type: "done", roomId, prompt: `on this day: ${date.label}`, totalSec: result.totalSec })
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		emit({ type: "error", roomId, prompt: `on this day: ${spec}`, message })
+		await client.sendTextMessage(roomId, `dyfuzor ✗ ${message.split("\n")[0]}`).catch(() => {})
+	} finally {
+		await unlink(file).catch(() => {})
+	}
+}
+
 /** Handle returned by {@link startMatrixBot} — stop the bot or push a message to its rooms. */
 export interface MatrixBotHandle {
 	stop: () => void
@@ -379,6 +462,11 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 			if (!model)
 				return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
 			await say(roomId, await lorasMessage(model, runCfg.config))
+			return
+		}
+		if (cmd.kind === "onThisDay") {
+			emit({ type: "match", roomId, prompt: `on this day: ${cmd.spec}` })
+			await enqueue(() => runOnThisDay(client, roomId, cmd.spec, runCfg, emit))
 			return
 		}
 		// generate
