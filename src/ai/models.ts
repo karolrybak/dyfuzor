@@ -78,6 +78,28 @@ export const models: Record<ModelId, ModelDef> = {
 			offloadToCpu: true,
 		},
 	},
+	"klein-4b-base": {
+		id: "klein-4b-base",
+		task: "generate",
+		promptKind: "text",
+		description:
+			"FLUX.2-klein-4B base (Q8) — non-distilled: better LoRA fidelity, needs ~28 steps + guidance",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/flux2-klein-4b-base/flux-2-klein-base-4b-Q8_0.gguf`,
+			vae: flux2Vae(cfg),
+			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-4B-Q5_K_M.gguf`,
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-4b-base/lora`,
+		baseModel: "Flux.2 Klein 4B-base",
+		// Base isn't step/guidance-distilled — needs real step count + a guidance scale (FLUX-style).
+		defaults: {
+			steps: 28,
+			cfgScale: 1.0,
+			guidance: 4.0,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+		},
+	},
 	"klein-9b": {
 		id: "klein-9b",
 		task: "generate",

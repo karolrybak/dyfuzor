@@ -1,6 +1,7 @@
 /** The local image models we have converted and verified. */
 export const modelIds = [
 	"klein-4b",
+	"klein-4b-base",
 	"klein-9b",
 	"ideogram4-q8",
 	"ideogram4-q4",
