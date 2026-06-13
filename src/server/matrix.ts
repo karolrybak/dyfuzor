@@ -348,8 +348,7 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 
 	const resolveModel = (name: string): ModelId | null =>
 		(modelIds as readonly string[]).includes(name) ? (name as ModelId) : null
-	const say = (roomId: string, text: string) =>
-		client.sendTextMessage(roomId, text).catch(() => {})
+	const say = (roomId: string, text: string) => client.sendTextMessage(roomId, text).catch(() => {})
 
 	const handleEvent = async (event: MatrixEvent, room: Room | undefined): Promise<void> => {
 		await client.decryptEventIfNeeded(event)
@@ -377,13 +376,15 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 		}
 		if (cmd.kind === "listLoras") {
 			const model = resolveModel(cmd.model)
-			if (!model) return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
+			if (!model)
+				return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
 			await say(roomId, await lorasMessage(model, runCfg.config))
 			return
 		}
 		// generate
 		const model = cmd.model ? resolveModel(cmd.model) : runCfg.model
-		if (!model) return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
+		if (!model)
+			return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
 		emit({ type: "match", roomId, prompt: cmd.prompt })
 		await enqueue(() => runOne(client, roomId, cmd.prompt, model, cmd.loras, runCfg, emit))
 	}

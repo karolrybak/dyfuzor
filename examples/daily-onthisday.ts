@@ -19,9 +19,17 @@ const WS = HTTP.replace(/^http/, "ws")
 // (qwen3.5-*) intermittently get stuck in a never-closing <think> block and return nothing — the
 // retry loop below covers that if you switch to one.
 const PROMPT_MODEL = process.env["DYFUZOR_PROMPT_MODEL"] ?? "qwen2.5-coder-7b"
-const IMAGE_MODEL = process.env["DYFUZOR_IMAGE_MODEL"] ?? "klein-4b"
+const IMAGE_MODEL = process.env["DYFUZOR_IMAGE_MODEL"] ?? "klein-9b"
 const SIZE = Number(process.env["DYFUZOR_SIZE"] ?? 1024)
 const PROMPT_TRIES = 3
+
+/**
+ * "On this day" skews heavily toward wars, killings and disasters — skip those so the daily image
+ * stays pleasant. Stems (`\w*`) catch inflections; `\b` avoids false hits like Warsaw/award/warm.
+ * Set DYFUZOR_NO_FILTER=1 to keep every event.
+ */
+const GRIM =
+	/\b(?:kill\w*|murder\w*|massacre\w*|genocid\w*|slaughter\w*|assassinat\w*|execut\w*|bomb\w*|terror\w*|atrocit\w*|wars?|warfare|battle\w*|invasion|invad\w*|riot\w*|uprising|coup|casualt\w*|wound\w*|dead|death\w*|dies|died|disaster\w*|earthquake|tsunami|famine|plague|epidemic|pandemic|shoot\w*|shot|stabbing\w*|explos\w*|crash\w*|sank|sink\w*|sunk|nuclear|holocaust|hostage\w*|siege|rebellion|revolt\w*|hijack\w*)\b/i
 
 interface OnThisDayEvent {
 	year?: number
@@ -30,8 +38,18 @@ interface OnThisDayEvent {
 }
 
 const MONTHS = [
-	"January", "February", "March", "April", "May", "June",
-	"July", "August", "September", "October", "November", "December",
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December",
 ]
 
 function log(msg: string) {
@@ -39,7 +57,9 @@ function log(msg: string) {
 }
 
 /** One request/response round-trip over the server's WebSocket protocol. */
-function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Array; meta?: unknown }> {
+function wsRoundTrip(
+	request: object,
+): Promise<{ text?: string; bytes?: Uint8Array; meta?: unknown }> {
 	return new Promise((resolve, reject) => {
 		const ws = new WebSocket(WS)
 		ws.binaryType = "arraybuffer"
@@ -65,7 +85,8 @@ function wsRoundTrip(request: object): Promise<{ text?: string; bytes?: Uint8Arr
 			if (typeof ev.data === "string") {
 				const m = JSON.parse(ev.data) as { type: string; text?: string; message?: string }
 				if (m.type === "completion") done({ text: m.text ?? "" })
-				else if (m.type === "result") resultMeta = m // a binary PNG frame follows
+				else if (m.type === "result")
+					resultMeta = m // a binary PNG frame follows
 				else if (m.type === "error") {
 					clearTimeout(timer)
 					ws.close()
@@ -107,8 +128,14 @@ async function main() {
 	log(`fetching events for ${dateLabel}…`)
 	const events = await fetchEvents(month, day)
 	if (!events.length) throw new Error("no events found for today")
+	// Drop grim events unless disabled; keep the full list if everything was filtered out.
+	const filtered = process.env["DYFUZOR_NO_FILTER"]
+		? events
+		: events.filter((e) => !GRIM.test(e.text))
+	const pool = filtered.length ? filtered : events
+	log(`${events.length} events, ${pool.length} after filtering`)
 	// Math.random is fine here (a real CLI, not a workflow).
-	const ev = events[Math.floor(Math.random() * events.length)] as OnThisDayEvent
+	const ev = pool[Math.floor(Math.random() * pool.length)] as OnThisDayEvent
 	const yearText = ev.year ? `${ev.year} – ` : ""
 	log(`picked: ${yearText}${ev.text}`)
 
@@ -128,7 +155,8 @@ async function main() {
 	for (let attempt = 1; attempt <= PROMPT_TRIES && !imagePrompt; attempt++) {
 		const res = await wsRoundTrip(promptReq)
 		imagePrompt = cleanPrompt(res.text ?? "")
-		if (!imagePrompt) log(`  attempt ${attempt}/${PROMPT_TRIES} returned nothing (model was thinking)`)
+		if (!imagePrompt)
+			log(`  attempt ${attempt}/${PROMPT_TRIES} returned nothing (model was thinking)`)
 	}
 	// Last resort: drive the image straight from the event text so the post still happens.
 	if (!imagePrompt) {
@@ -159,7 +187,8 @@ async function main() {
 		body: JSON.stringify({ text, image: dataUrl }),
 	})
 	const out = (await res.json()) as { ok?: boolean; rooms?: number; error?: { message: string } }
-	if (!res.ok || !out.ok) throw new Error(`send-to-chat failed: ${out.error?.message ?? res.statusText}`)
+	if (!res.ok || !out.ok)
+		throw new Error(`send-to-chat failed: ${out.error?.message ?? res.statusText}`)
 	log(`✓ posted to ${out.rooms} room(s)`)
 }
 

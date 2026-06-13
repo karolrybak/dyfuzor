@@ -190,8 +190,14 @@ export function Panel() {
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify(body),
 			})
-			const data = (await res.json()) as { ok?: boolean; rooms?: number; error?: { message: string } }
-			setChatMsg(res.ok ? `✓ sent to ${data.rooms} room(s)` : `✗ ${data.error?.message ?? res.statusText}`)
+			const data = (await res.json()) as {
+				ok?: boolean
+				rooms?: number
+				error?: { message: string }
+			}
+			setChatMsg(
+				res.ok ? `✓ sent to ${data.rooms} room(s)` : `✗ ${data.error?.message ?? res.statusText}`,
+			)
 			if (res.ok) setChatText("")
 		} catch (err) {
 			setChatMsg(`✗ ${err instanceof Error ? err.message : String(err)}`)
@@ -315,7 +321,11 @@ export function Panel() {
 							void loadImage(e.dataTransfer.files[0])
 						}}
 					>
-						{image ? <img src={image} alt="input" /> : <span>drop · paste · click to add an image</span>}
+						{image ? (
+							<img src={image} alt="input" />
+						) : (
+							<span>drop · paste · click to add an image</span>
+						)}
 						<input
 							ref={fileRef}
 							type="file"
@@ -451,7 +461,11 @@ export function Panel() {
 					/>
 					{result?.kind === "image" && (
 						<label className="broadcast-img" title="attach the current result image">
-							<input type="checkbox" checked={chatImg} onChange={(e) => setChatImg(e.target.checked)} />
+							<input
+								type="checkbox"
+								checked={chatImg}
+								onChange={(e) => setChatImg(e.target.checked)}
+							/>
 							image
 						</label>
 					)}

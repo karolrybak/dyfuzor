@@ -37,7 +37,10 @@ export function MaskPainter({
 		const c = canvasRef.current
 		if (!c) return { x: 0, y: 0 }
 		const r = c.getBoundingClientRect()
-		return { x: ((e.clientX - r.left) / r.width) * c.width, y: ((e.clientY - r.top) / r.height) * c.height }
+		return {
+			x: ((e.clientX - r.left) / r.width) * c.width,
+			y: ((e.clientY - r.top) / r.height) * c.height,
+		}
 	}
 
 	const exportMask = useCallback(() => {
