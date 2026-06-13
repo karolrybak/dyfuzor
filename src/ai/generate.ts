@@ -1,3 +1,4 @@
+import { isAbsolute, join } from "node:path"
 import { ArkErrors } from "arktype"
 import { type IdeogramPrompt, serializeIdeogramPrompt } from "./ideogram.ts"
 import { type DyfuzorConfig, defaultConfig, models } from "./models.ts"
@@ -201,5 +202,197 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 		totalSec: totalMatch?.[1] !== undefined ? Number(totalMatch[1]) : undefined,
 		command: argv,
 		log,
+	}
+}
+
+if (import.meta.main) {
+	const args = process.argv.slice(2)
+	const positionals: string[] = []
+	const options: Record<string, string[]> = {}
+
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]
+		if (arg === undefined) continue
+		if (arg.startsWith("-")) {
+			const key = arg.replace(/^--?/, "")
+			const val = args[i + 1]
+			if (val !== undefined && !val.startsWith("-")) {
+				if (!options[key]) options[key] = []
+				options[key].push(val)
+				i++
+			} else {
+				if (!options[key]) options[key] = []
+				options[key].push("true")
+			}
+		} else {
+			positionals.push(arg)
+		}
+	}
+
+	const [model, promptArg, outputArg, imageArg, maskOrStrengthArg, strengthArg] = positionals
+
+	const getOpt = (keys: string[]): string | undefined => {
+		for (const k of keys) {
+			const optArr = options[k]
+			if (optArr?.[0]) return optArr[0]
+		}
+		return undefined
+	}
+
+	const getNumOpt = (keys: string[]): number | undefined => {
+		const val = getOpt(keys)
+		return val !== undefined ? Number(val) : undefined
+	}
+
+	if (!model || !promptArg) {
+		const modelList = Object.keys(models).join(", ")
+		process.stderr.write(
+			"usage: bun run generate <model> <prompt> [output-path] [image-path] [mask-path-or-strength] [strength]\n\n" +
+				`models: ${modelList}\n\n` +
+				"options:\n" +
+				"  --steps <number>        override step count\n" +
+				"  --cfg-scale <number>    override CFG scale\n" +
+				"  --guidance <number>     override FLUX guidance\n" +
+				"  --seed <number>         override random seed\n" +
+				"  --width <number>        override image width\n" +
+				"  --height <number>       override image height\n" +
+				"  --lora <name>[:weight]  apply a LoRA (can be specified multiple times)\n" +
+				"  --ref <path>            explicit reference image path (for edit mode)\n" +
+				"  --init <path>           explicit init image path (for img2img/inpaint)\n" +
+				"  --mask <path>           explicit mask image path (for inpainting)\n" +
+				"  --strength <number>     explicit denoising strength (for img2img)\n" +
+				"  --in-folder <path>      input images root directory (env: DYFUZOR_IN_FOLDER)\n" +
+				"  --out-folder <path>     output images root directory (env: DYFUZOR_OUT_FOLDER)\n",
+		)
+		process.exit(1)
+	}
+
+	const def = models[model as ModelId]
+	if (!def) {
+		process.stderr.write(`Error: Unknown image model "${model}"\n`)
+		process.exit(1)
+	}
+
+	const inFolder = getOpt(["in-folder", "inFolder"]) || process.env["DYFUZOR_IN_FOLDER"]
+	const outFolder = getOpt(["out-folder", "outFolder"]) || process.env["DYFUZOR_OUT_FOLDER"]
+
+	const resolveInputPath = (p: string): string => {
+		if (inFolder && !isAbsolute(p)) {
+			return join(inFolder, p)
+		}
+		return p
+	}
+
+	const resolveOutputPath = (p: string): string => {
+		if (outFolder && !isAbsolute(p)) {
+			return join(outFolder, p)
+		}
+		return p
+	}
+
+	let prompt: string | IdeogramPrompt = promptArg
+	if (def.promptKind === "json") {
+		try {
+			const resolvedPromptPath = resolveInputPath(promptArg)
+			const promptContent = (await Bun.file(resolvedPromptPath).exists())
+				? await Bun.file(resolvedPromptPath).text()
+				: promptArg
+			prompt = JSON.parse(promptContent)
+		} catch (err) {
+			process.stderr.write(
+				`Error: Model "${model}" requires a valid JSON prompt (or path to a JSON file).\n`,
+			)
+			process.exit(1)
+		}
+	}
+
+	const output = resolveOutputPath(outputArg || "output.png")
+	const opts: GenerateOptions = {
+		model: model as ModelId,
+		prompt,
+		output,
+	}
+
+	const steps = getNumOpt(["steps"])
+	if (steps !== undefined) opts.steps = steps
+
+	const cfgScale = getNumOpt(["cfg-scale", "cfg"])
+	if (cfgScale !== undefined) opts.cfgScale = cfgScale
+
+	const guidance = getNumOpt(["guidance"])
+	if (guidance !== undefined) opts.guidance = guidance
+
+	const seed = getNumOpt(["seed"])
+	if (seed !== undefined) opts.seed = seed
+
+	const width = getNumOpt(["width", "W"])
+	if (width !== undefined) opts.width = width
+
+	const height = getNumOpt(["height", "H"])
+	if (height !== undefined) opts.height = height
+
+	const loraOpts = options["lora"] || []
+	if (loraOpts.length) {
+		opts.loras = loraOpts.map((l) => {
+			const [name, weightStr] = l.split(":")
+			const weight = weightStr ? Number(weightStr) : undefined
+			return weight !== undefined ? { name: name!, weight } : { name: name! }
+		})
+	}
+
+	const refFlags = options["ref"]
+	if (refFlags?.length) {
+		opts.refImages = refFlags.map(resolveInputPath)
+	}
+	const initFlag = getOpt(["init", "init-img"])
+	if (initFlag) {
+		opts.initImage = resolveInputPath(initFlag)
+	}
+	const maskFlag = getOpt(["mask"])
+	if (maskFlag) {
+		opts.maskImage = resolveInputPath(maskFlag)
+	}
+	const strengthFlag = getNumOpt(["strength", "s"])
+	if (strengthFlag !== undefined) {
+		opts.strength = strengthFlag
+	}
+
+	if (imageArg) {
+		const isEditModel = def.modes.includes("edit") && !def.modes.includes("img2img")
+		if (isEditModel) {
+			if (!opts.refImages) {
+				opts.refImages = [resolveInputPath(imageArg)]
+			}
+		} else {
+			if (!opts.initImage) {
+				opts.initImage = resolveInputPath(imageArg)
+			}
+			if (maskOrStrengthArg) {
+				if (/^\d+(\.\d+)?$/.test(maskOrStrengthArg)) {
+					if (opts.strength === undefined) {
+						opts.strength = Number(maskOrStrengthArg)
+					}
+				} else {
+					if (!opts.maskImage) {
+						opts.maskImage = resolveInputPath(maskOrStrengthArg)
+					}
+					if (strengthArg && opts.strength === undefined) {
+						opts.strength = Number(strengthArg)
+					}
+				}
+			}
+		}
+	}
+
+	try {
+		const result = await generate({ ...opts, onLog: (c) => process.stderr.write(c) })
+		process.stdout.write(
+			`\nSaved to: ${result.outputPath}\n` +
+				`Seed: ${result.seed ?? "N/A"}\n` +
+				`Timings: sampling ${result.samplingSec ?? "?"}s, total ${result.totalSec ?? "?"}s\n`,
+		)
+	} catch (err) {
+		process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+		process.exit(1)
 	}
 }

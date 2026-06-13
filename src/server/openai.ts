@@ -1,4 +1,5 @@
 import { llamaModelIds } from "../ai/llama-models.ts"
+import { extractJson } from "../ai/llama.ts"
 
 /**
  * Minimal OpenAI **Chat Completions** compatibility (`POST /v1/chat/completions` + `GET
@@ -142,14 +143,17 @@ function toolCall(name: string, args: string) {
 }
 
 /** Build the assistant message (content or tool_calls) from the model's reply + the constraint. */
+/** Build the assistant message (content or tool_calls) from the model's reply + the constraint. */
 function toMessage(
 	c: Constraint,
 	text: string,
 	jsonValue: unknown,
 ): { message: Record<string, unknown>; finish: "stop" | "tool_calls" } {
 	if (c.mode === "forced" && c.forcedName) {
+		const parsedArgs = extractJson(text)
+		const argsString = parsedArgs && typeof parsedArgs === "object" ? JSON.stringify(parsedArgs) : "{}"
 		return {
-			message: { role: "assistant", content: null, tool_calls: [toolCall(c.forcedName, text)] },
+			message: { role: "assistant", content: null, tool_calls: [toolCall(c.forcedName, argsString)] },
 			finish: "tool_calls",
 		}
 	}
@@ -167,9 +171,62 @@ function toMessage(
 			finish: "tool_calls",
 		}
 	}
-	if (c.mode === "auto" && jsonValue && typeof jsonValue === "object") {
+	if (c.mode === "auto") {
+		// 1. Obsługa modeli generujących natywne tagi <tool_call> (np. Qwen, Gemma)
+		if (text.includes("<tool_call>")) {
+			const toolCallsList: any[] = []
+			
+			// Dzielimy tekst po tagu <tool_call>
+			const parts = text.split("<tool_call>")
+			
+			// Pierwsza część (przed pierwszym <tool_call>) to ewentualny komentarz asystenta
+			const content = parts[0]?.trim() || null
+
+			// Iterujemy po kolejnych blokach wywołań narzędzi
+			for (let i = 1; i < parts.length; i++) {
+				var part = parts[i]
+				if (!part) continue
+				part = part.trim()
+
+				// Szukamy początku argumentów JSON, czyli klamry {
+				const firstCurly = part.indexOf("{")
+				if (firstCurly === -1) continue
+
+				// Wszystko przed { to nazwa narzędzia (np. "todo")
+				const name = part.slice(0, firstCurly).trim()
+				
+				// Wszystko od { do końca (lub do zamykającego tagu, jeśli istnieje) to argumenty
+				let rawArgs = part.slice(firstCurly)
+				const closeTagIndex = rawArgs.indexOf("</tool_call>")
+				if (closeTagIndex !== -1) {
+					rawArgs = rawArgs.slice(0, closeTagIndex).trim()
+				}
+
+				// Sprawdzamy, czy nazwa pasuje do zdefiniowanych narzędzi
+				if (c.toolNames.includes(name)) {
+					const extracted = extractJson(rawArgs)
+					const argsString = extracted && typeof extracted === "object" ? JSON.stringify(extracted) : "{}"
+					
+					toolCallsList.push(toolCall(name, argsString))
+				}
+			}
+
+			// Jeśli udało się sparsować chociaż jedno narzędzie, zwracamy je jako tool_calls
+			if (toolCallsList.length > 0) {
+				return {
+					message: {
+						role: "assistant",
+						content: content, // Przekazujemy tekst wstępny asystenta (o ile istnieje)
+						tool_calls: toolCallsList,
+					},
+					finish: "tool_calls",
+				}
+			}
+		}
+
+		// 2. Fallback: Dotychczasowa logika dla modeli poprawnie stosujących się do formatu z promptSuffix
 		const obj = jsonValue as { name?: string; arguments?: unknown }
-		if (obj.name && c.toolNames.includes(obj.name)) {
+		if (obj && typeof obj === "object" && obj.name && c.toolNames.includes(obj.name)) {
 			return {
 				message: {
 					role: "assistant",
@@ -297,11 +354,7 @@ function streamBuffered(model: string, message: Record<string, unknown>, finish:
 /** auto mode: when not hard-constrained, try to parse the reply text as a tool-call JSON. */
 function autoJson(mode: ToolMode, json: unknown, text: string): unknown {
 	if (mode !== "auto" || json !== undefined) return json
-	try {
-		return JSON.parse(text.trim())
-	} catch {
-		return undefined
-	}
+	return extractJson(text)
 }
 
 /** Handle `POST /v1/chat/completions`. `log` (optional) traces the request and any upstream error. */

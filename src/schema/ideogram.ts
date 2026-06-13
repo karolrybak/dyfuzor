@@ -15,7 +15,7 @@ export const ideogram = scope({
 	PhotoStyle: {
 		aesthetics: "string",
 		lighting: "string",
-		medium: "string",
+		medium: "'photograph'",
 		photo: "string",
 		"color_palette?": "HexColor[] <= 16",
 	},

@@ -135,6 +135,7 @@ bun run build        # build the web panel (alias of web:build)
 bun run web:dev      # panel with HMR (talks to the WS on :8787 — run serve too)
 bun run bot          # Matrix bot only (standalone)
 bun run complete <model> <prompt> [schema] [image]   # llama.cpp one-shot CLI
+bun run generate <model> <prompt> [output] [image] [mask] [strength]   # sd-cli one-shot CLI
 bun run daily        # post today's "on this day" image
 bun run example      # examples/spaceflow.ts (ideogram4-q4)
 bun run typecheck && bun run format:check
