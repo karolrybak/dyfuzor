@@ -4,8 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { MatrixEvent, Room } from "matrix-js-sdk"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
-import type { DyfuzorConfig } from "../ai/models.ts"
-import type { ModelId } from "../ai/types.ts"
+import { listLoras } from "../ai/lora.ts"
+import { type DyfuzorConfig, models } from "../ai/models.ts"
+import { type ModelId, modelIds } from "../ai/types.ts"
 import { createLogger, type Logger } from "./log.ts"
 import { enqueue } from "./queue.ts"
 
@@ -41,6 +42,71 @@ export function matchTrigger(body: string): string | null {
 	// Require a boundary so "!dyfuzorX" doesn't trigger; "!dyfuzor cat" does.
 	if (rest && !/^\s/.test(rest)) return null
 	return rest.trim() || null
+}
+
+/**
+ * A parsed `!dyfuzor` command:
+ * - `!dyfuzor`                       → `listModels`
+ * - `!dyfuzor@<model>`               → `listLoras` for that model
+ * - `!dyfuzor@<model> <prompt>`      → `generate` (no LoRA)
+ * - `!dyfuzor@<model>:<l1>,<l2> …`   → `generate` with those LoRAs
+ * - `!dyfuzor <prompt>`              → `generate` on the default fast model
+ */
+export type BotCommand =
+	| { kind: "listModels" }
+	| { kind: "listLoras"; model: string }
+	| { kind: "generate"; model: string | null; prompt: string; loras: string[] }
+
+export function parseCommand(body: string): BotCommand | null {
+	const t = body.trim()
+	if (!t.toLowerCase().startsWith(TRIGGER)) return null
+	let rest = t.slice(TRIGGER.length)
+	// Boundary: the trigger must be followed by end, whitespace, or the `@model` selector.
+	if (rest && !/^[\s@]/.test(rest)) return null
+	rest = rest.trim()
+	if (rest === "") return { kind: "listModels" }
+	if (rest.startsWith("@")) {
+		const after = rest.slice(1)
+		const ws = after.search(/\s/)
+		const spec = ws === -1 ? after : after.slice(0, ws)
+		const prompt = ws === -1 ? "" : after.slice(ws).trim()
+		const [modelName, loraStr] = spec.split(":")
+		if (!modelName) return { kind: "listModels" }
+		const loras = loraStr
+			? loraStr
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean)
+			: []
+		if (!prompt) return { kind: "listLoras", model: modelName }
+		return { kind: "generate", model: modelName, prompt, loras }
+	}
+	return { kind: "generate", model: null, prompt: rest, loras: [] }
+}
+
+/** Image models that can do text-to-image (what `!dyfuzor` lists). */
+function generateModels(): ModelId[] {
+	return (modelIds as readonly ModelId[]).filter((id) => models[id].modes.includes("generate"))
+}
+
+const USAGE =
+	"\n\n!dyfuzor <prompt> — quick (default model)\n" +
+	"!dyfuzor@<model> <prompt>\n" +
+	"!dyfuzor@<model>:<lora> <prompt>\n" +
+	"!dyfuzor@<model> — list its LoRAs"
+
+function modelsMessage(defaultModel: ModelId): string {
+	const list = generateModels()
+		.map((id) => `• ${id}${id === defaultModel ? " (default)" : ""}`)
+		.join("\n")
+	return `dyfuzor models:\n${list}${USAGE}`
+}
+
+async function lorasMessage(model: ModelId, config?: Partial<DyfuzorConfig>): Promise<string> {
+	const entries = await listLoras(model, config)
+	if (!entries.length) return `no LoRAs installed for ${model} — import one in the panel`
+	const list = entries.map((e) => `• ${e.name}`).join("\n")
+	return `LoRAs for ${model}:\n${list}\n\n!dyfuzor@${model}:<lora> <prompt>`
 }
 
 export interface MatrixOptions {
@@ -146,6 +212,7 @@ export function hasMatrixCreds(options: MatrixOptions = {}): boolean {
 }
 
 interface RunConfig {
+	/** Default model for a bare `!dyfuzor <prompt>`. */
 	model: ModelId
 	width: number
 	height: number
@@ -153,23 +220,26 @@ interface RunConfig {
 	tmpDir?: string
 }
 
-/** Generate from a prompt and post the PNG back to the room as an `m.image`. */
+/** Generate from a prompt (on `model`, optional `loras`) and post the PNG back as an `m.image`. */
 async function runOne(
 	client: MatrixClient,
 	roomId: string,
 	prompt: string,
+	model: ModelId,
+	loras: string[],
 	cfg: RunConfig,
 	emit: (e: MatrixBotEvent) => void,
 ): Promise<void> {
 	const file = join(cfg.tmpDir ?? tmpdir(), `dyfuzor-matrix-${crypto.randomUUID()}.png`)
 	try {
 		const opts: GenerateOptions = {
-			model: cfg.model,
+			model,
 			prompt,
 			output: file,
 			width: cfg.width,
 			height: cfg.height,
 		}
+		if (loras.length) opts.loras = loras.map((name) => ({ name }))
 		if (cfg.config) opts.config = cfg.config
 		const result = await generate(opts)
 		const bytes = await Bun.file(result.outputPath).bytes()
@@ -193,17 +263,25 @@ async function runOne(
 	}
 }
 
+/** Handle returned by {@link startMatrixBot} — stop the bot or push a message to its rooms. */
+export interface MatrixBotHandle {
+	stop: () => void
+	/** Post `text` and/or an image (base64 data URL) to every joined room, or just `roomId`. */
+	sendToChat: (text?: string, imageDataUrl?: string, roomId?: string) => Promise<number>
+	/** The room ids the bot is currently joined to. */
+	rooms: () => string[]
+}
+
 /**
- * Start a Matrix bot that listens in every room it's in and, when a message matches
- * the trigger (`!dyfuzor <prompt>` by default), generates an image and posts it back.
- * E2EE is on via an ephemeral in-memory rust-crypto store (the device's keys are
- * regenerated each run — keep a stable `deviceId`). Returns a stop function.
+ * Start a Matrix bot that listens in every room it's in and reacts to `!dyfuzor` commands
+ * (list models / list a model's LoRAs / generate, optionally `@model:lora`). A bare
+ * `!dyfuzor <prompt>` runs the default fast model. E2EE is on via an ephemeral in-memory
+ * rust-crypto store. Returns a {@link MatrixBotHandle} (stop + push-to-chat).
  */
-export async function startMatrixBot(options: MatrixOptions = {}): Promise<() => void> {
+export async function startMatrixBot(options: MatrixOptions = {}): Promise<MatrixBotHandle> {
 	const sdk = await import("matrix-js-sdk")
 	const { ClientEvent, RoomEvent, MsgType } = sdk
 	const creds = resolveCreds(options)
-	const match = options.match ?? matchTrigger
 	const autoJoin = options.autoJoin ?? true
 	const emit = options.onEvent ?? (() => {})
 
@@ -268,22 +346,81 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<() =>
 		},
 	)
 
+	const resolveModel = (name: string): ModelId | null =>
+		(modelIds as readonly string[]).includes(name) ? (name as ModelId) : null
+	const say = (roomId: string, text: string) =>
+		client.sendTextMessage(roomId, text).catch(() => {})
+
 	const handleEvent = async (event: MatrixEvent, room: Room | undefined): Promise<void> => {
 		await client.decryptEventIfNeeded(event)
 		if (event.getType() !== "m.room.message") return
 		const content = event.getContent()
 		const body = content["body"]
 		if (content.msgtype !== MsgType.Text || typeof body !== "string") return
-		const prompt = match(body)
-		if (!prompt) return
 		const roomId = room?.roomId ?? event.getRoomId()
 		if (!roomId) return
-		emit({ type: "match", roomId, prompt })
-		await enqueue(() => runOne(client, roomId, prompt, runCfg, emit))
+
+		// A custom MatchFn (legacy) overrides command parsing: it yields just a prompt.
+		if (options.match) {
+			const prompt = options.match(body)
+			if (!prompt) return
+			emit({ type: "match", roomId, prompt })
+			await enqueue(() => runOne(client, roomId, prompt, runCfg.model, [], runCfg, emit))
+			return
+		}
+
+		const cmd = parseCommand(body)
+		if (!cmd) return
+		if (cmd.kind === "listModels") {
+			await say(roomId, modelsMessage(runCfg.model))
+			return
+		}
+		if (cmd.kind === "listLoras") {
+			const model = resolveModel(cmd.model)
+			if (!model) return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
+			await say(roomId, await lorasMessage(model, runCfg.config))
+			return
+		}
+		// generate
+		const model = cmd.model ? resolveModel(cmd.model) : runCfg.model
+		if (!model) return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
+		emit({ type: "match", roomId, prompt: cmd.prompt })
+		await enqueue(() => runOne(client, roomId, cmd.prompt, model, cmd.loras, runCfg, emit))
+	}
+
+	const joinedRooms = (): string[] =>
+		client
+			.getRooms()
+			.filter((r) => r.getMyMembership() === "join")
+			.map((r) => r.roomId)
+
+	const sendToChat = async (
+		text?: string,
+		imageDataUrl?: string,
+		roomId?: string,
+	): Promise<number> => {
+		const targets = roomId ? [roomId] : joinedRooms()
+		for (const rid of targets) {
+			if (imageDataUrl) {
+				const m = imageDataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/is)
+				if (m?.[1] && m[2]) {
+					const bytes = Buffer.from(m[2], "base64")
+					const up = await client.uploadContent(bytes, { type: m[1], name: "dyfuzor.png" })
+					await client.sendImageMessage(
+						rid,
+						up.content_uri,
+						{ mimetype: m[1], size: bytes.byteLength },
+						"dyfuzor.png",
+					)
+				}
+			}
+			if (text) await client.sendTextMessage(rid, text)
+		}
+		return targets.length
 	}
 
 	await client.startClient({ initialSyncLimit: 1 })
-	return () => client.stopClient()
+	return { stop: () => client.stopClient(), sendToChat, rooms: joinedRooms }
 }
 
 if (import.meta.main) {

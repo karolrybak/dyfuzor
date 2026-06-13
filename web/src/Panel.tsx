@@ -35,6 +35,9 @@ export function Panel() {
 	const [busy, setBusy] = useState(false)
 	const [status, setStatus] = useState("loading catalog…")
 	const [result, setResult] = useState<Result>(null)
+	const [chatText, setChatText] = useState("")
+	const [chatImg, setChatImg] = useState(true)
+	const [chatMsg, setChatMsg] = useState("")
 	const fileRef = useRef<HTMLInputElement>(null)
 
 	const def = tasks?.find((t) => t.id === task)
@@ -168,6 +171,32 @@ export function Panel() {
 			setBusy(false)
 		}
 	}, [def, image, maskData, buildRequest])
+
+	// Test the bot's broadcast endpoint: push text (+ the current result image) to its rooms.
+	const sendToChat = useCallback(async () => {
+		const body: { text?: string; image?: string } = {}
+		if (chatText.trim()) body.text = chatText.trim()
+		if (chatImg && result?.kind === "image") {
+			body.image = await fileToDataUrl(await (await fetch(result.url)).blob())
+		}
+		if (!body.text && !body.image) {
+			setChatMsg("type a message or generate an image first")
+			return
+		}
+		setChatMsg("sending…")
+		try {
+			const res = await fetch("/send-to-chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			})
+			const data = (await res.json()) as { ok?: boolean; rooms?: number; error?: { message: string } }
+			setChatMsg(res.ok ? `✓ sent to ${data.rooms} room(s)` : `✗ ${data.error?.message ?? res.statusText}`)
+			if (res.ok) setChatText("")
+		} catch (err) {
+			setChatMsg(`✗ ${err instanceof Error ? err.message : String(err)}`)
+		}
+	}, [chatText, chatImg, result])
 
 	if (!tasks || !def) {
 		return (
@@ -410,6 +439,28 @@ export function Panel() {
 				</a>
 			)}
 			{result?.kind === "text" && <pre className="result-text">{result.text}</pre>}
+
+			<div className="broadcast">
+				<div className="broadcast-head">send to chat (matrix rooms)</div>
+				<div className="broadcast-row">
+					<input
+						placeholder="message…"
+						value={chatText}
+						onChange={(e) => setChatText(e.target.value)}
+						onKeyDown={(e) => e.key === "Enter" && void sendToChat()}
+					/>
+					{result?.kind === "image" && (
+						<label className="broadcast-img" title="attach the current result image">
+							<input type="checkbox" checked={chatImg} onChange={(e) => setChatImg(e.target.checked)} />
+							image
+						</label>
+					)}
+					<button type="button" onClick={() => void sendToChat()}>
+						send
+					</button>
+				</div>
+				{chatMsg && <div className="broadcast-msg">{chatMsg}</div>}
+			</div>
 		</div>
 	)
 }

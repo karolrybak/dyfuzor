@@ -356,6 +356,66 @@ body {
 	text-decoration: underline;
 }
 
+/* --- send-to-chat (matrix broadcast) --- */
+.broadcast {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px;
+	margin-top: 4px;
+	border: 1px dashed #ced4da;
+	border-radius: 8px;
+}
+
+.broadcast-head {
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #868e96;
+}
+
+.broadcast-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.broadcast-row input[type="text"],
+.broadcast-row > input:not([type]) {
+	flex: 1;
+	min-width: 0;
+	padding: 7px 8px;
+	font: inherit;
+	font-size: 13px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+}
+
+.broadcast-img {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+	color: #495057;
+	white-space: nowrap;
+}
+
+.broadcast-row button {
+	padding: 7px 14px;
+	font: inherit;
+	font-size: 13px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+	background: #fff;
+	cursor: pointer;
+}
+
+.broadcast-msg {
+	font-size: 12px;
+	color: #495057;
+}
+
 .drop {
 	border: 2px dashed #ced4da;
 	border-radius: 8px;

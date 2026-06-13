@@ -21,7 +21,12 @@ import { BrowserAgentHub } from "./browser-agent.ts"
 import { type ClipboardOptions, startClipboardWatcher } from "./clipboard.ts"
 import { type Runner, apiError, handleChatCompletion, listModels } from "./openai.ts"
 import { type Logger, createLogger } from "./log.ts"
-import { type MatrixOptions, hasMatrixCreds, startMatrixBot } from "./matrix.ts"
+import {
+	type MatrixBotHandle,
+	type MatrixOptions,
+	hasMatrixCreds,
+	startMatrixBot,
+} from "./matrix.ts"
 import { enqueue } from "./queue.ts"
 
 export type { GenerateRequest, ServerMessage } from "../schema/websocket.ts"
@@ -277,6 +282,34 @@ function isModelId(value: unknown): value is ModelId {
 	return typeof value === "string" && (modelIds as readonly string[]).includes(value)
 }
 
+/** `POST /send-to-chat {text?, image?, roomId?}` — push a message into the Matrix bot's rooms. */
+async function handleSendToChat(
+	req: Request,
+	bot: MatrixBotHandle | null,
+	log: Logger,
+): Promise<Response> {
+	if (!bot) return apiError("matrix bot is not running (no credentials?)", 503, "unavailable")
+	let body: { text?: unknown; image?: unknown; roomId?: unknown }
+	try {
+		body = (await req.json()) as typeof body
+	} catch {
+		return apiError("invalid JSON body")
+	}
+	const text = typeof body.text === "string" ? body.text : undefined
+	const image = typeof body.image === "string" ? body.image : undefined
+	const roomId = typeof body.roomId === "string" ? body.roomId : undefined
+	if (!text && !image) return apiError("provide 'text' and/or 'image'")
+	try {
+		const rooms = await bot.sendToChat(text, image, roomId)
+		log(`chat ✉ sent to ${rooms} room(s)`)
+		return Response.json({ ok: true, rooms })
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		log(`chat ✗ ${message.split("\n")[0] ?? message}`)
+		return apiError(message, 502, "upstream_error")
+	}
+}
+
 /** `GET /loras?model=<id>` lists a model's LoRAs; `POST /loras/import {model, air}` imports one. */
 async function handleLoras(
 	req: Request,
@@ -353,7 +386,11 @@ function armClipboard(options: ServeOptions, log: Logger): void {
 	log('clipboard watcher armed — copy "dyfuzor://your prompt" to generate')
 }
 
-function armMatrix(options: ServeOptions, log: Logger): void {
+function armMatrix(
+	options: ServeOptions,
+	log: Logger,
+	onReady: (handle: MatrixBotHandle) => void,
+): void {
 	if (!options.matrix) return
 	const bot: MatrixOptions = typeof options.matrix === "object" ? { ...options.matrix } : {}
 	if (bot.config === undefined && options.config) bot.config = options.config
@@ -370,9 +407,11 @@ function armMatrix(options: ServeOptions, log: Logger): void {
 			else log(`matrix ${e.roomId} ✗ ${e.message.split("\n")[0]}`)
 		}
 	}
-	startMatrixBot(bot).catch((err) =>
-		log(`matrix ✗ ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`),
-	)
+	startMatrixBot(bot)
+		.then(onReady)
+		.catch((err) =>
+			log(`matrix ✗ ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`),
+		)
 }
 
 /** Start the WebSocket image server. Returns the Bun `Server` (call `.stop()` to close). */
@@ -383,6 +422,8 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 	const inflight = new Map<ServerWebSocket<WsData>, AbortController>()
 	// Bridges the `browser` complete-model to a Tampermonkey agent on `/tm-agent`.
 	const hub = new BrowserAgentHub(log)
+	// Set once the Matrix bot finishes login/sync; powers `POST /send-to-chat`.
+	let matrixBot: MatrixBotHandle | null = null
 
 	const server = Bun.serve<WsData>({
 		port: options.port ?? 8787,
@@ -420,6 +461,12 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 				if (req.method !== "GET") return apiError(`use GET for /catalog (got ${req.method})`, 405)
 				log(`http ${req.method} ${rawPath}`)
 				return Response.json(await buildCatalog(options.config))
+			}
+			// Push a message (and/or image) into the Matrix bot's rooms.
+			if (path === "/send-to-chat") {
+				if (req.method !== "POST") return apiError(`use POST for /send-to-chat`, 405)
+				log(`http ${req.method} ${rawPath}`)
+				return handleSendToChat(req, matrixBot, log)
 			}
 			// LoRA management: list a model's LoRAs, or import one from Civitai.
 			if (path === "/loras" || path === "/loras/import") {
@@ -510,7 +557,9 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 
 	log(`listening on ws://localhost:${server.port}`)
 	armClipboard(options, log)
-	armMatrix(options, log)
+	armMatrix(options, log, (handle) => {
+		matrixBot = handle
+	})
 	return server
 }
 
