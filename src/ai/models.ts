@@ -91,11 +91,11 @@ export const models: Record<ModelId, ModelDef> = {
 		}),
 		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-4b-base/lora`,
 		baseModel: "Flux.2 Klein 4B-base",
-		// Base isn't step/guidance-distilled — needs real step count + a guidance scale (FLUX-style).
+		// Base is NOT guidance-distilled — use classic CFG (cfg > 1), not the distilled guidance path,
+		// and a real step count. Guidance/cfg=1 produce noise on the base weights.
 		defaults: {
 			steps: 28,
-			cfgScale: 1.0,
-			guidance: 4.0,
+			cfgScale: 3.5,
 			diffusionFlashAttn: true,
 			offloadToCpu: true,
 		},
@@ -116,6 +116,29 @@ export const models: Record<ModelId, ModelDef> = {
 		defaults: {
 			steps: 4,
 			cfgScale: 1.0,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+		},
+	},
+	"klein-9b-base": {
+		id: "klein-9b-base",
+		task: "generate",
+		promptKind: "text",
+		description:
+			"FLUX.2-klein-9B base (Q4_K_M) — highest quality / best LoRA fidelity; classic CFG, ~28 steps",
+		resolveFiles: (cfg) => ({
+			// Q4_K_M (~5.9 GB) fits a 12 GB card whole; the Q8 (~10 GB) only fits via VRAM segmentation,
+			// which corrupts this model's output — so the base 9B uses Q4 here.
+			diffusionModel: `${cfg.modelsDir}/flux2-klein-9b-base/flux-2-klein-base-9b-Q4_K_M.gguf`,
+			vae: flux2Vae(cfg),
+			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-9b-base/lora`,
+		baseModel: "Flux.2 Klein 9B-base",
+		// Like 4B-base: classic CFG (guidance/cfg=1 give noise on the base weights).
+		defaults: {
+			steps: 28,
+			cfgScale: 3.5,
 			diffusionFlashAttn: true,
 			offloadToCpu: true,
 		},
