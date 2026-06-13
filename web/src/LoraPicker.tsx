@@ -6,6 +6,7 @@ export interface LoraSel {
 }
 
 interface LoraMeta {
+	name?: string
 	trigger?: string[]
 	baseModel?: string
 	image?: string
@@ -17,15 +18,24 @@ interface LoraEntry {
 	meta?: LoraMeta
 }
 
-/** LoRA picker for the sd.cpp image tasks: lists `<model>/lora/`, toggles + weights, Civitai import. */
+/** Rewrite a Civitai CDN image URL to request a small, non-animated thumbnail. */
+function thumb(url: string, width = 240): string {
+	// URLs look like `…/<uuid>/original=true/<file>` — swap the transform segment for a width.
+	return url.replace(/\/(original=true|width=\d+[^/]*|anim=[^/]*)\//, `/width=${width},anim=false/`)
+}
+
+/** LoRA picker for the sd.cpp image tasks: a thumbnail grid over `<model>/lora/`, plus Civitai import. */
 export function LoraPicker({
 	model,
 	value,
 	onChange,
+	onInsertPrompt,
 }: {
 	model: string
 	value: LoraSel[]
 	onChange: (loras: LoraSel[]) => void
+	/** Append text (a trigger word) to the prompt. */
+	onInsertPrompt?: (text: string) => void
 }) {
 	const [available, setAvailable] = useState<LoraEntry[]>([])
 	const [importUrl, setImportUrl] = useState("")
@@ -51,8 +61,9 @@ export function LoraPicker({
 	}, [model])
 
 	const weightOf = (name: string) => value.find((l) => l.name === name)?.weight
-	const toggle = (name: string, on: boolean) => {
-		onChange(on ? [...value, { name, weight: 1 }] : value.filter((l) => l.name !== name))
+	const toggle = (name: string) => {
+		const on = value.some((l) => l.name === name)
+		onChange(on ? value.filter((l) => l.name !== name) : [...value, { name, weight: 1 }])
 	}
 	const setWeight = (name: string, weight: number) => {
 		onChange(value.map((l) => (l.name === name ? { name, weight } : l)))
@@ -104,31 +115,59 @@ export function LoraPicker({
 			{available.length === 0 ? (
 				<div className="loras-empty">none in {model}/lora — import one below</div>
 			) : (
-				<ul className="loras-list">
+				<ul className="loras-grid">
 					{available.map((l) => {
 						const w = weightOf(l.name)
 						const on = w !== undefined
+						const img = l.meta?.image
+						const label = l.meta?.name ?? l.name
+						const triggers = l.meta?.trigger ?? []
 						return (
-							<li key={l.name} className={on ? "on" : ""}>
-								<label className="loras-name" title={l.meta?.trigger?.join(", ")}>
-									<input
-										type="checkbox"
-										checked={on}
-										onChange={(e) => toggle(l.name, e.target.checked)}
-									/>
-									<span>{l.name}</span>
-									{l.meta?.baseModel && <em className="loras-base">{l.meta.baseModel}</em>}
-								</label>
+							<li key={l.name} className={`lora-card${on ? " on" : ""}`}>
+								<button
+									type="button"
+									className="lora-thumb"
+									onClick={() => toggle(l.name)}
+									title={label}
+								>
+									{img ? (
+										<img src={thumb(img)} alt={label} loading="lazy" />
+									) : (
+										<span className="lora-noimg">{label.slice(0, 2)}</span>
+									)}
+									{l.meta?.baseModel && <em className="lora-base">{l.meta.baseModel}</em>}
+									{on && <span className="lora-check">✓</span>}
+									<span className="lora-cardname">{l.name}</span>
+								</button>
+
 								{on && (
-									<input
-										className="loras-weight"
-										type="number"
-										min={-2}
-										max={2}
-										step={0.05}
-										value={w}
-										onChange={(e) => setWeight(l.name, Number(e.target.value))}
-									/>
+									<div className="lora-controls">
+										<input
+											className="lora-weight"
+											type="range"
+											min={-1}
+											max={2}
+											step={0.05}
+											value={w}
+											onChange={(e) => setWeight(l.name, Number(e.target.value))}
+										/>
+										<span className="lora-wval">{w.toFixed(2)}</span>
+										{onInsertPrompt && triggers.length > 0 && (
+											<div className="lora-triggers">
+												{triggers.map((t) => (
+													<button
+														key={t}
+														type="button"
+														className="lora-trigger"
+														title="insert into prompt"
+														onClick={() => onInsertPrompt(t)}
+													>
+														{t}
+													</button>
+												))}
+											</div>
+										)}
+									</div>
 								)}
 							</li>
 						)

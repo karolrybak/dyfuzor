@@ -198,7 +198,14 @@ export function Panel() {
 				onChange={(e) => setPrompt(e.target.value)}
 			/>
 
-			{def.supportsLoras && <LoraPicker model={model} value={loras} onChange={setLoras} />}
+			{def.supportsLoras && (
+				<LoraPicker
+					model={model}
+					value={loras}
+					onChange={setLoras}
+					onInsertPrompt={(t) => setPrompt((p) => (p.trim() ? `${p.trimEnd()}, ${t}` : t))}
+				/>
+			)}
 
 			{def.output === "text" && (
 				<label className="numfield">
