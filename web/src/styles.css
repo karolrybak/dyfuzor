@@ -224,6 +224,135 @@ body {
 	color: #868e96;
 }
 
+/* --- LoRA picker --- */
+.loras {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid #e9ecef;
+	border-radius: 6px;
+	background: #f8f9fa;
+}
+
+.loras-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 12px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #495057;
+}
+
+.loras-count {
+	font-weight: 500;
+	text-transform: none;
+	letter-spacing: 0;
+	color: #1971c2;
+}
+
+.loras-empty {
+	font-size: 12px;
+	color: #868e96;
+}
+
+.loras-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.loras-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 4px 6px;
+	border-radius: 4px;
+}
+
+.loras-list li.on {
+	background: #e7f5ff;
+}
+
+.loras-name {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	cursor: pointer;
+	min-width: 0;
+}
+
+.loras-name span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.loras-base {
+	font-size: 11px;
+	color: #868e96;
+	font-style: normal;
+	padding: 1px 5px;
+	border: 1px solid #dee2e6;
+	border-radius: 999px;
+}
+
+.loras-weight {
+	width: 64px;
+	padding: 3px 6px;
+	font: inherit;
+	font-size: 12px;
+	border: 1px solid #ced4da;
+	border-radius: 4px;
+}
+
+.loras-import {
+	display: flex;
+	gap: 6px;
+}
+
+.loras-import input {
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: 6px 8px;
+	font: inherit;
+	font-size: 12px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+}
+
+.loras-import .loras-token {
+	flex: 0 0 110px;
+}
+
+.loras-import button {
+	padding: 6px 12px;
+	font: inherit;
+	font-size: 13px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+	background: #fff;
+	cursor: pointer;
+}
+
+.loras-import button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.loras-msg {
+	font-size: 12px;
+	color: #495057;
+	word-break: break-word;
+}
+
 .run {
 	padding: 12px;
 	font-size: 15px;

@@ -31,6 +31,8 @@ const promptOrText = Prompt.or("string")
 const jsonSchema = type({ "[string]": "unknown" }).or("string")
 
 const protocol = scope({
+	/** One LoRA to apply: a file in the model's `lora/` dir (no extension) at an optional weight. */
+	Lora: { name: "string", "weight?": "number" },
 	// ---- client → server ----
 	GenerateRequest: {
 		type: "'generate'",
@@ -45,6 +47,8 @@ const protocol = scope({
 		"guidance?": "number",
 		"negativePrompt?": "string",
 		"batchCount?": "number",
+		/** LoRAs to apply, by file name (without extension) in the model's `lora/` dir. */
+		"loras?": "Lora[]",
 		/** Edit inputs — each a server path OR a `data:image/…;base64,…` URL (browser-friendly). */
 		"refImages?": "string | string[]",
 		"initImage?": "string",

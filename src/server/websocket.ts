@@ -7,7 +7,9 @@ import { type GenerateOptions, generate } from "../ai/generate.ts"
 import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
+import { importFromCivitai, listLoras } from "../ai/lora.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
+import { type ModelId, modelIds } from "../ai/types.ts"
 import {
 	ClientRequest,
 	type CompleteRequest,
@@ -89,6 +91,7 @@ function buildOptions(req: GenerateRequest, output: string, opts: ServeOptions):
 	if (req.strength !== undefined) o.strength = req.strength
 	if (req.negativePrompt !== undefined) o.negativePrompt = req.negativePrompt
 	if (req.batchCount !== undefined) o.batchCount = req.batchCount
+	if (req.loras !== undefined) o.loras = req.loras
 	if (req.maxVram !== undefined) o.maxVram = req.maxVram
 	if (req.streamLayers !== undefined) o.streamLayers = req.streamLayers
 	if (req.diffusionFlashAttn !== undefined) o.diffusionFlashAttn = req.diffusionFlashAttn
@@ -269,6 +272,56 @@ async function runComplete(
 	return { text: r.text, json: r.json, tokens: r.tokens }
 }
 
+function isModelId(value: unknown): value is ModelId {
+	return typeof value === "string" && (modelIds as readonly string[]).includes(value)
+}
+
+/** `GET /loras?model=<id>` lists a model's LoRAs; `POST /loras/import {model, air}` imports one. */
+async function handleLoras(
+	req: Request,
+	path: string,
+	opts: ServeOptions,
+	log: Logger,
+): Promise<Response> {
+	const cfg = opts.config
+	if (path === "/loras") {
+		if (req.method !== "GET") return apiError(`use GET for /loras (got ${req.method})`, 405)
+		const model = new URL(req.url).searchParams.get("model")
+		if (!isModelId(model)) return apiError(`unknown or missing model "${model}"`)
+		return Response.json({ model, loras: await listLoras(model, cfg) })
+	}
+	// /loras/import
+	if (req.method !== "POST") return apiError(`use POST for /loras/import (got ${req.method})`, 405)
+	let body: { model?: unknown; air?: unknown; token?: unknown }
+	try {
+		body = (await req.json()) as typeof body
+	} catch {
+		return apiError("invalid JSON body")
+	}
+	if (!isModelId(body.model)) return apiError(`unknown or missing model "${String(body.model)}"`)
+	if (typeof body.air !== "string" || !body.air.trim())
+		return apiError("missing 'air' (Civitai URL, AIR, or model@version)")
+	const model = body.model
+	const air = body.air.trim()
+	// Token precedence: request body → server env (CIVITAI_TOKEN). Needed for gated downloads.
+	const token = typeof body.token === "string" && body.token.trim() ? body.token.trim() : undefined
+	log(`lora import → ${model} ← ${air}`)
+	try {
+		const result = await importFromCivitai(air, model, {
+			...(cfg ? { config: cfg } : {}),
+			...(token ? { token } : {}),
+			now: new Date().toISOString(),
+			onLog: (m) => log(`lora: ${m}`),
+		})
+		log(`lora ✓ ${result.entry.name}${result.compatible ? "" : ` ⚠ ${result.compatNote}`}`)
+		return Response.json(result)
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		log(`lora ✗ ${message.split("\n")[0] ?? message}`)
+		return apiError(message, 502, "upstream_error")
+	}
+}
+
 function parseRequest(raw: string | Buffer): ClientRequest | { error: string } {
 	let parsed: unknown
 	try {
@@ -360,6 +413,11 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 			if (path.startsWith("/v1/")) {
 				log(`http ${req.method} ${rawPath} → 404 (no such API route)`)
 				return apiError(`no such route: ${path}`, 404, "not_found")
+			}
+			// LoRA management: list a model's LoRAs, or import one from Civitai.
+			if (path === "/loras" || path === "/loras/import") {
+				log(`http ${req.method} ${rawPath}`)
+				return handleLoras(req, path, options, log)
 			}
 			if (server.upgrade(req, { data: { kind: "client" } })) return undefined
 			// Otherwise serve the built web panel (single-page app) from `web/dist`.

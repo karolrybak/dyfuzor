@@ -44,6 +44,10 @@ export interface ModelDef {
 	promptKind: "text" | "json"
 	description: string
 	resolveFiles: (cfg: DyfuzorConfig) => ModelFiles
+	/** Directory holding this model's LoRA files (`<model>/lora/`) — sd.cpp `--lora-model-dir`. */
+	resolveLoraDir: (cfg: DyfuzorConfig) => string
+	/** Civitai `baseModel` family this checkpoint accepts, e.g. `Flux.1 D` (for compatibility hints). */
+	baseModel?: string
 	defaults: ModelDefaults
 }
 
@@ -62,6 +66,8 @@ export const models: Record<ModelId, ModelDef> = {
 			vae: flux2Vae(cfg),
 			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-4B-Q5_K_M.gguf`,
 		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-4b/lora`,
+		baseModel: "Flux.1 D",
 		defaults: {
 			steps: 4,
 			cfgScale: 1.0,
@@ -79,6 +85,7 @@ export const models: Record<ModelId, ModelDef> = {
 			vae: flux2Vae(cfg),
 			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
 		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/ideogram4/lora`,
 		defaults: {
 			steps: 20,
 			maxVram: 8,
@@ -97,6 +104,7 @@ export const models: Record<ModelId, ModelDef> = {
 			vae: flux2Vae(cfg),
 			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
 		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/ideogram4/lora`,
 		defaults: {
 			steps: 12,
 			maxVram: 8,
@@ -116,6 +124,8 @@ export const models: Record<ModelId, ModelDef> = {
 			clipL: `${cfg.modelsDir}/flux-kontext/clip_l.safetensors`,
 			t5xxl: `${cfg.modelsDir}/flux-kontext/t5xxl_fp8_e4m3fn.safetensors`,
 		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux-kontext/lora`,
+		baseModel: "Flux.1 D",
 		defaults: {
 			steps: 20,
 			cfgScale: 1.0,
@@ -134,6 +144,7 @@ export const models: Record<ModelId, ModelDef> = {
 			llm: `${cfg.modelsDir}/wai-anima/qwen_3_06b_base.safetensors`,
 			vae: `${cfg.modelsDir}/wai-anima/qwen_image_vae.safetensors`,
 		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/wai-anima/lora`,
 		defaults: {
 			steps: 20,
 			cfgScale: 5.0,

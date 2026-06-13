@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ClientRequest } from "../../src/schema/websocket.ts"
+import { type LoraSel, LoraPicker } from "./LoraPicker.tsx"
 import { abortAll, fileToDataUrl, runOverWs } from "./ws-client.ts"
 
 type Task = "generate" | "edit" | "vision" | "complete"
@@ -58,6 +59,7 @@ export function Panel() {
 	const [schema, setSchema] = useState("")
 	const [maxTokens, setMaxTokens] = useState(512)
 	const [image, setImage] = useState<string | null>(null)
+	const [loras, setLoras] = useState<LoraSel[]>([])
 	const [busy, setBusy] = useState(false)
 	const [status, setStatus] = useState("pick a task, type a prompt, run")
 	const [result, setResult] = useState<Result>(null)
@@ -96,10 +98,11 @@ export function Panel() {
 		}
 		if (task === "edit" && image) req.refImages = image
 		if (task === "vision" && image) req.image = image
+		if (def.output === "image" && loras.length) req.loras = loras
 		if (def.schema && schema.trim()) req.schema = schema.trim()
 		if (def.output === "text") req.maxTokens = maxTokens
 		return req as unknown as ClientRequest
-	}, [def, task, model, prompt, size, image, schema, maxTokens])
+	}, [def, task, model, prompt, size, image, loras, schema, maxTokens])
 
 	const run = useCallback(async () => {
 		if (def.image && !image) {
@@ -200,6 +203,8 @@ export function Panel() {
 				value={prompt}
 				onChange={(e) => setPrompt(e.target.value)}
 			/>
+
+			{def.output === "image" && <LoraPicker model={model} value={loras} onChange={setLoras} />}
 
 			{def.output === "text" && (
 				<label className="numfield">

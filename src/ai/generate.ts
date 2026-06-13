@@ -21,6 +21,11 @@ export interface GenerateOptions {
 	guidance?: number
 	negativePrompt?: string
 	batchCount?: number
+	/**
+	 * LoRAs to apply. Each `name` is a file in the model's `lora/` dir (without extension);
+	 * sd.cpp loads it via `<lora:name:weight>` in the prompt. `weight` defaults to 1.
+	 */
+	loras?: { name: string; weight?: number }[]
 	/** Reference image(s) for an edit model (`-r`), e.g. flux-kontext. */
 	refImages?: string[]
 	/** Init image for img2img (`--init-img`), paired with `strength`. */
@@ -92,8 +97,12 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 		}
 	}
 
-	const promptStr =
+	const basePrompt =
 		typeof options.prompt === "string" ? options.prompt : serializeIdeogramPrompt(options.prompt)
+	// sd.cpp applies LoRAs through `<lora:name:weight>` tags embedded in the prompt; the files
+	// are looked up in `--lora-model-dir`. Append a tag per requested LoRA.
+	const loraTags = (options.loras ?? []).map((l) => `<lora:${l.name}:${l.weight ?? 1}>`).join(" ")
+	const promptStr = loraTags ? `${basePrompt} ${loraTags}` : basePrompt
 
 	const files = def.resolveFiles(cfg)
 	const toCheck = [files.diffusionModel, files.vae, cfg.binPath]
@@ -134,6 +143,7 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 		if (options.strength !== undefined) argv.push("--strength", String(options.strength))
 	}
 	if (options.maskImage) argv.push("--mask", options.maskImage)
+	if (options.loras?.length) argv.push("--lora-model-dir", def.resolveLoraDir(cfg))
 	if (options.width !== undefined) argv.push("-W", String(options.width))
 	if (options.height !== undefined) argv.push("-H", String(options.height))
 	argv.push("--steps", String(steps))
