@@ -2,9 +2,9 @@
  * Daily "on this day" image — meant for a once-a-day systemd timer.
  *
  * 1. Look up today's date and fetch Wikipedia's "on this day" events.
- * 2. Pick one at random.
- * 3. Ask a llama model (qwen3.5-4b) to turn it into an image-generation prompt.
- * 4. Generate the image (klein-4b, the fast default).
+ * 2. Pick one at random (skipping grim ones — see GRIM).
+ * 3. Ask a llama model (qwen2.5-coder-7b) to turn it into an image-generation prompt.
+ * 4. Generate the image (klein-9b).
  * 5. Push the Wikipedia text + the image into the Matrix bot's rooms via /send-to-chat.
  *
  * Everything goes through a RUNNING dyfuzor server (so it shares the GPU queue with the bot and
