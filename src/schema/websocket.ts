@@ -39,6 +39,9 @@ const protocol = scope({
 		model: imageModel,
 		/** Plain string for klein; an Ideogram object (or pre-serialized string) for ideogram. */
 		prompt: promptOrText,
+		/** Name of a seeded prompt generator (`src/ai/generators/<name>.json`) — when set, the server
+		 *  expands it with the (resolved) seed and uses that as the prompt, ignoring `prompt`. */
+		"generator?": "string",
 		"width?": "number",
 		"height?": "number",
 		"seed?": "number",
@@ -79,9 +82,19 @@ const protocol = scope({
 		"seed?": "number",
 		"verbose?": "boolean",
 	},
+	/** Upscale an image with ESRGAN via `sd-cli -M upscale`. */
+	UpscaleRequest: {
+		type: "'upscale'",
+		/** Input image: server path or `data:image/…;base64,…` URL. */
+		image: "string",
+		/** ESRGAN model filename (with .gguf extension) from the server's upscalerDir. */
+		"model?": "string",
+		/** Forward live sd-cli log lines as `{ type: "log" }` messages. */
+		"verbose?": "boolean",
+	},
 	/** Cancel everything currently running/queued on the GPU. */
 	AbortRequest: { type: "'abort'" },
-	ClientRequest: "GenerateRequest | CompleteRequest | AbortRequest",
+	ClientRequest: "GenerateRequest | CompleteRequest | AbortRequest | UpscaleRequest",
 
 	// ---- server → client ----
 	LogMessage: { type: "'log'", line: "string" },
@@ -90,6 +103,10 @@ const protocol = scope({
 		"seed?": "number | undefined",
 		"samplingSec?": "number | undefined",
 		"totalSec?": "number | undefined",
+		/** A `!dyfuzor …` chat command that reproduces this image (text-prompt models only). */
+		"command?": "string | undefined",
+		/** The final prompt actually used — set when a `generator` expanded it, so the UI can show it. */
+		"prompt?": "string | undefined",
 		mime: "'image/png'",
 		size: "number",
 	},
@@ -108,6 +125,8 @@ export const GenerateRequest = protocol.GenerateRequest
 export type GenerateRequest = typeof GenerateRequest.infer
 export const CompleteRequest = protocol.CompleteRequest
 export type CompleteRequest = typeof CompleteRequest.infer
+export const UpscaleRequest = protocol.UpscaleRequest
+export type UpscaleRequest = typeof UpscaleRequest.infer
 export const ClientRequest = protocol.ClientRequest
 export type ClientRequest = typeof ClientRequest.infer
 

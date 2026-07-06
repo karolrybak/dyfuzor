@@ -1,3 +1,4 @@
+import { copyFile, mkdir, writeFile } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { ArkErrors } from "arktype"
 import { type IdeogramPrompt, serializeIdeogramPrompt } from "./ideogram.ts"
@@ -40,6 +41,8 @@ export interface GenerateOptions {
 	streamLayers?: boolean
 	diffusionFlashAttn?: boolean
 	offloadToCpu?: boolean
+	/** Decode the VAE in tiles (`--vae-tiling`) — slashes peak VRAM at decode, avoids decode-time OOM. */
+	vaeTiling?: boolean
 	/** Extra raw flags appended verbatim, e.g. `["--vae-on-cpu"]`. */
 	extraArgs?: string[]
 	config?: Partial<DyfuzorConfig>
@@ -58,6 +61,12 @@ export interface GenerateResult {
 	command: string[]
 	/** Full combined stdout+stderr. */
 	log: string
+	/**
+	 * Absolute path to the archived PNG copy (`<archiveDir>/<stem>.png`).
+	 * Undefined when archiving is disabled (`archiveDir` is empty) or the archive write failed.
+	 * Used by the Matrix bot's ❤️ favorite reaction — avoids re-downloading the uploaded media.
+	 */
+	archivedPath?: string
 }
 
 async function pump(
@@ -79,6 +88,57 @@ async function pump(
 
 function tail(text: string, lines: number): string {
 	return text.trimEnd().split("\n").slice(-lines).join("\n")
+}
+
+/** Effective (post-default) values worth recording in the sidecar that the argv alone obscures. */
+interface ResolvedParams {
+	steps: number
+	cfgScale: number | undefined
+	guidance: number | undefined
+}
+
+/**
+ * Persist a finished generation to `dir`: the PNG plus a `<stem>.json` sidecar of the options it was
+ * made with (resolved seed + effective params + the exact `sd-cli` argv, so it's fully reproducible).
+ * Best-effort — a failure here is logged but never fails the generation itself.
+ * Returns the absolute path of the archived PNG so callers can reference it later (e.g. favorite).
+ */
+async function archiveGeneration(
+	dir: string,
+	options: GenerateOptions,
+	resolved: ResolvedParams,
+	result: GenerateResult,
+): Promise<string> {
+	await mkdir(dir, { recursive: true })
+	// Sortable, collision-free stem: ISO timestamp (fs-safe) + model + seed + a short random suffix.
+	const ts = new Date().toISOString().replace(/[:.]/g, "-")
+	const stem = `${ts}-${options.model}-${result.seed ?? "seed"}-${crypto.randomUUID().slice(0, 8)}`
+	const pngPath = join(dir, `${stem}.png`)
+	await copyFile(result.outputPath, pngPath)
+	// JSON.stringify drops `undefined` fields, so optional params simply don't appear when unused.
+	const meta = {
+		createdAt: new Date().toISOString(),
+		file: `${stem}.png`,
+		model: options.model,
+		prompt: options.prompt,
+		seed: result.seed,
+		width: options.width,
+		height: options.height,
+		steps: resolved.steps,
+		cfgScale: resolved.cfgScale,
+		guidance: resolved.guidance,
+		negativePrompt: options.negativePrompt,
+		loras: options.loras,
+		strength: options.strength,
+		initImage: options.initImage,
+		refImages: options.refImages,
+		maskImage: options.maskImage,
+		samplingSec: result.samplingSec,
+		totalSec: result.totalSec,
+		command: result.command,
+	}
+	await writeFile(join(dir, `${stem}.json`), JSON.stringify(meta, null, 2))
+	return pngPath
 }
 
 /** Generate an image by driving `sd-cli`. Resolves with the output path and timings. */
@@ -110,6 +170,7 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	const toCheck = [files.diffusionModel, files.vae, cfg.binPath]
 	if (files.uncondDiffusionModel) toCheck.push(files.uncondDiffusionModel)
 	if (files.llm) toCheck.push(files.llm)
+	if (files.llmVision) toCheck.push(files.llmVision)
 	if (files.clipL) toCheck.push(files.clipL)
 	if (files.t5xxl) toCheck.push(files.t5xxl)
 	if (options.initImage) toCheck.push(options.initImage)
@@ -128,6 +189,10 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	const streamLayers = options.streamLayers ?? d.streamLayers ?? false
 	const diffusionFa = options.diffusionFlashAttn ?? d.diffusionFlashAttn
 	const offloadToCpu = options.offloadToCpu ?? d.offloadToCpu
+	const diffusionType = d.diffusionType
+	// VAE tiling is on by default for every model (slashes peak VRAM at decode, avoids decode-time
+	// OOM) — klein's defaults don't set it, so this fallback carries it. Pass `vaeTiling: false` to opt out.
+	const vaeTiling = options.vaeTiling ?? d.vaeTiling ?? true
 
 	const argv: string[] = [cfg.binPath, "--diffusion-model", files.diffusionModel]
 	if (files.uncondDiffusionModel) {
@@ -135,6 +200,7 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	}
 	// Text encoders: a single `--llm` (klein/ideogram) or FLUX.1's `--clip_l` + `--t5xxl` (kontext).
 	if (files.llm) argv.push("--llm", files.llm)
+	if (files.llmVision) argv.push("--llm_vision", files.llmVision)
 	if (files.clipL) argv.push("--clip_l", files.clipL)
 	if (files.t5xxl) argv.push("--t5xxl", files.t5xxl)
 	argv.push("--vae", files.vae, "-p", promptStr)
@@ -159,10 +225,12 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	if (options.negativePrompt !== undefined) {
 		argv.push("--negative-prompt", options.negativePrompt)
 	}
+	if (diffusionType) argv.push("--type", diffusionType)
 	if (diffusionFa) argv.push("--diffusion-fa")
 	if (offloadToCpu) argv.push("--offload-to-cpu")
 	if (maxVram !== undefined) argv.push("--max-vram", String(maxVram))
 	if (streamLayers) argv.push("--stream-layers")
+	if (vaeTiling) argv.push("--vae-tiling")
 	if (options.extraArgs) argv.push(...options.extraArgs)
 	argv.push("-o", options.output)
 
@@ -195,7 +263,7 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 	const totalMatch = log.match(/generate_image completed in ([\d.]+)s/)
 	const savedMatch = log.match(/save result image \d+ to '(.+?)' \(success\)/)
 
-	return {
+	const result: GenerateResult = {
 		outputPath: savedMatch?.[1] ?? options.output,
 		seed: options.seed ?? (seedMatch?.[1] !== undefined ? Number(seedMatch[1]) : undefined),
 		samplingSec: samplingMatch?.[1] !== undefined ? Number(samplingMatch[1]) : undefined,
@@ -203,6 +271,19 @@ export async function generate(options: GenerateOptions): Promise<GenerateResult
 		command: argv,
 		log,
 	}
+
+	// Archive every successful generation (PNG + options sidecar), unless archiving is disabled.
+	// The returned path is stored on the result so callers (e.g. the Matrix ❤️ favorite reaction)
+	// can copy the already-archived file without re-downloading the uploaded media.
+	if (cfg.archiveDir) {
+		try {
+			result.archivedPath = await archiveGeneration(cfg.archiveDir, options, { steps, cfgScale, guidance }, result)
+		} catch (err) {
+			console.error(`[dyfuzor] archive failed: ${err instanceof Error ? err.message : String(err)}`)
+		}
+	}
+
+	return result
 }
 
 if (import.meta.main) {

@@ -2,6 +2,7 @@ import type { Catalog, CatalogModel, CatalogTask, TaskId } from "../schema/catal
 import { llamaModels } from "./llama-models.ts"
 import { type LoraEntry, listLoras } from "./lora.ts"
 import { type DyfuzorConfig, models } from "./models.ts"
+import { listUpscalers } from "./upscale.ts"
 import { type ModelId, modelIds } from "./types.ts"
 
 /**
@@ -83,6 +84,18 @@ const TASK_META: Record<TaskId, Omit<CatalogTask, "models">> = {
 		supportsStrength: false,
 		needsMask: false,
 	},
+	upscale: {
+		id: "upscale",
+		label: "upscale · ESRGAN super-resolution",
+		output: "image",
+		needsImage: true,
+		imageField: "image",
+		supportsSchema: false,
+		supportsLoras: false,
+		supportsSize: false,
+		supportsStrength: false,
+		needsMask: false,
+	},
 }
 
 function imageModel(id: ModelId): CatalogModel {
@@ -125,6 +138,12 @@ export async function buildCatalog(config?: Partial<DyfuzorConfig>): Promise<Cat
 		description: "Browser agent (AI Studio via Tampermonkey) — text/JSON, when connected",
 	})
 
+	const esrganModels = await listUpscalers(config)
+	const upscaleModels: CatalogModel[] = esrganModels.map((f) => ({
+		id: f,
+		description: f.replace(/\.gguf$/i, "").replace(/-F16$/, ""),
+	}))
+
 	const tasks: CatalogTask[] = [
 		{ ...TASK_META.generate, models: generate.map(imageModel) },
 		{ ...TASK_META.edit, models: edit.map(imageModel) },
@@ -132,6 +151,7 @@ export async function buildCatalog(config?: Partial<DyfuzorConfig>): Promise<Cat
 		{ ...TASK_META.inpaint, models: inpaint.map(imageModel) },
 		{ ...TASK_META.vision, models: visionModels },
 		{ ...TASK_META.complete, models: completeModels },
+		{ ...TASK_META.upscale, models: upscaleModels },
 	].filter((t) => t.output === "text" || t.models.length > 0) // hide empty image tasks
 
 	// LoRAs for every image model, keyed by model id.

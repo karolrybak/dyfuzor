@@ -6,11 +6,23 @@ export interface DyfuzorConfig {
 	binPath: string
 	/** Root dir holding the per-model folders (e.g. `flux2-klein-4b/`, `ideogram4/`, `wai-anima/`). */
 	modelsDir: string
+	/**
+	 * Where every generated image is archived (PNG + a `<stem>.json` sidecar of the options used).
+	 * Empty string disables archiving. Env override: `DYFUZOR_ARCHIVE_DIR`.
+	 */
+	archiveDir: string
+	/**
+	 * Directory containing ESRGAN GGUF model files for `sd-cli -M upscale`.
+	 * Empty string disables the upscale task. Env override: `DYFUZOR_ESRGAN_DIR`.
+	 */
+	upscalerDir: string
 }
 
 export const defaultConfig: DyfuzorConfig = {
 	binPath: "/home/kr/Projects/laboratorium/stable-diffusion.cpp/result/bin/sd-cli",
 	modelsDir: "/home/kr/Models",
+	archiveDir: process.env["DYFUZOR_ARCHIVE_DIR"] ?? "/home/kr/Pictures/Generated",
+	upscalerDir: process.env["DYFUZOR_ESRGAN_DIR"] ?? "/home/kr/Models/esrgan",
 }
 
 export interface ModelFiles {
@@ -20,6 +32,8 @@ export interface ModelFiles {
 	vae: string
 	/** Qwen/FLUX.2-style single text encoder (`--llm`). klein/ideogram use this. */
 	llm?: string
+	/** Vision tower (mmproj) for the `--llm` encoder (`--llm_vision`) — Boogu edit needs it to see the ref image. */
+	llmVision?: string
 	/** FLUX.1-style CLIP-L text encoder (`--clip_l`). Used by flux-kontext. */
 	clipL?: string
 	/** FLUX.1-style T5-XXL text encoder (`--t5xxl`). Used by flux-kontext. */
@@ -36,6 +50,13 @@ export interface ModelDefaults {
 	streamLayers?: boolean
 	diffusionFlashAttn: boolean
 	offloadToCpu: boolean
+	/**
+	 * Quantize weights to this type at load (`--type`, e.g. `q8_0`). Lets an fp8/bf16 safetensors
+	 * checkpoint run at a smaller footprint than its native f16 dequant. Omit to keep the file's own type.
+	 */
+	diffusionType?: string
+	/** Decode the VAE in tiles (`--vae-tiling`) to avoid decode-time OOM on large outputs. */
+	vaeTiling?: boolean
 }
 
 export interface ModelDef {
@@ -56,6 +77,20 @@ export interface ModelDef {
 /** The klein and ideogram models share the FLUX.2 autoencoder downloaded for klein. */
 function flux2Vae(cfg: DyfuzorConfig): string {
 	return `${cfg.modelsDir}/flux2-klein-4b/vae/diffusion_pytorch_model.safetensors`
+}
+
+/** Krea2 uses the Wan2.1 video VAE — reuse the copy pulled in for the wan2.2 models. */
+function wan21Vae(cfg: DyfuzorConfig): string {
+	return `${cfg.modelsDir}/wan2.2/Wan2.1_VAE.safetensors`
+}
+
+/**
+ * Krea2's text encoder: Qwen3-VL-4B-Instruct (Q4_K_M). The 4B variant is mandatory — the 8B VL has
+ * a different hidden dim and yields garbage (same trap as klein-9b's note). A Q8_0 also exists in the
+ * folder; Q4_K_M matches the upstream example and is the lighter pick.
+ */
+function krea2Llm(cfg: DyfuzorConfig): string {
+	return `${cfg.modelsDir}/qwen3-vl/Qwen3VL-4B-Instruct-Q4_K_M.gguf`
 }
 
 export const models: Record<ModelId, ModelDef> = {
@@ -127,11 +162,16 @@ export const models: Record<ModelId, ModelDef> = {
 		description:
 			"FLUX.2-klein-9B base (Q4_K_M) — highest quality / best LoRA fidelity; classic CFG, ~28 steps",
 		resolveFiles: (cfg) => ({
-			// Q4_K_M (~5.9 GB) fits a 12 GB card whole; the Q8 (~10 GB) only fits via VRAM segmentation,
-			// which corrupts this model's output — so the base 9B uses Q4 here.
-			diffusionModel: `${cfg.modelsDir}/flux2-klein-9b-base/flux-2-klein-base-9b-Q4_K_M.gguf`,
+			// Q6_K (~7.3 GB) fits a 12 GB card whole during sampling and stays close to full precision.
+			// The base (non-distilled) weights are far more quant-sensitive than the distilled 9B: Q4_K_M
+			// produced ghosting/grain, and Q8 (~10 GB) only fits via VRAM segmentation, which corrupts the
+			// output — so Q6_K is the sweet spot here.
+			diffusionModel: `${cfg.modelsDir}/flux2-klein-9b-base/flux-2-klein-base-9b-Q6_K.gguf`,
 			vae: flux2Vae(cfg),
-			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
+			// Plain (dense, text-only) Qwen3-8B — NOT the VL variant. The base weights are sensitive to the
+			// exact conditioning distribution: Qwen3-VL-8B produced ghosting/grain (it's tolerated by the
+			// distilled 9B but not here). This matches the official example, which pairs base with qwen_3_8b.
+			llm: `${cfg.modelsDir}/qwen3/Qwen_Qwen3-8B-Q4_K_M.gguf`,
 		}),
 		resolveLoraDir: (cfg) => `${cfg.modelsDir}/flux2-klein-9b-base/lora`,
 		baseModel: "Flux.2 Klein 9B-base",
@@ -161,6 +201,7 @@ export const models: Record<ModelId, ModelDef> = {
 			streamLayers: true,
 			diffusionFlashAttn: true,
 			offloadToCpu: true,
+			vaeTiling: true,
 		},
 	},
 	"ideogram4-q4": {
@@ -181,6 +222,7 @@ export const models: Record<ModelId, ModelDef> = {
 			streamLayers: true,
 			diffusionFlashAttn: true,
 			offloadToCpu: true,
+			vaeTiling: true,
 		},
 	},
 	"flux-kontext": {
@@ -222,6 +264,82 @@ export const models: Record<ModelId, ModelDef> = {
 			cfgScale: 5.0,
 			diffusionFlashAttn: false,
 			offloadToCpu: true,
+			vaeTiling: true,
+		},
+	},
+	"krea2-raw": {
+		id: "krea2-raw",
+		modes: ["generate"],
+		promptKind: "text",
+		description:
+			"Krea-2 Raw (Q5_K_M) — Krea2 DiT + Wan2.1 VAE + Qwen3-VL-4B encoder; non-distilled, plain text prompt",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/krea2/krea2_raw-Q5_K_M.gguf`,
+			vae: wan21Vae(cfg),
+			llm: krea2Llm(cfg),
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/krea2/lora`,
+		// Raw is the non-distilled checkpoint: real step count + classic CFG (no guidance distillation).
+		// Tentative — tune once the first generations come back.
+		defaults: {
+			steps: 28,
+			cfgScale: 4.0,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+			vaeTiling: true,
+		},
+	},
+	"krea2-turbo": {
+		id: "krea2-turbo",
+		modes: ["generate"],
+		promptKind: "text",
+		description:
+			"Krea-2 Turbo (Q5_K_M) — distilled Krea2: few steps, CFG≈1; much faster than Raw, same encoder/VAE",
+		resolveFiles: (cfg) => ({
+			diffusionModel: `${cfg.modelsDir}/krea2/krea2_turbo-Q5_K_M.gguf`,
+			vae: wan21Vae(cfg),
+			llm: krea2Llm(cfg),
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/krea2/lora`,
+		// Distilled: low step count, no real CFG (cfg=1). Tentative step count — bump if undercooked.
+		defaults: {
+			steps: 8,
+			cfgScale: 1.0,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+			vaeTiling: true,
+		},
+	},
+	"boogu-edit": {
+		id: "boogu-edit",
+		modes: ["edit"],
+		promptKind: "text",
+		description:
+			"Boogu Image Edit (bf16→q8_0) — ref image + text → edit; FLUX VAE + Qwen3-VL-8B vision encoder",
+		resolveFiles: (cfg) => ({
+			// bf16, NOT fp8_scaled: sd.cpp ignores ComfyUI's per-tensor fp8 weight_scale (→ noise).
+			// bf16 has plain weights; `--type q8_0` below requantizes cleanly at load to fit the 3060.
+			diffusionModel: `${cfg.modelsDir}/boogu-image/boogu_image_edit_bf16.safetensors`,
+			// Boogu uses the FLUX VAE — reuse kontext's ae.safetensors.
+			vae: `${cfg.modelsDir}/flux-kontext/ae.safetensors`,
+			llm: `${cfg.modelsDir}/qwen3-vl/Qwen3-VL-8B-Instruct-Q5_K_M.gguf`,
+			// Edit needs the vision tower so the encoder can SEE the reference image (`--llm_vision`).
+			llmVision: `${cfg.modelsDir}/qwen3-vl/mmproj-F16.gguf`,
+		}),
+		resolveLoraDir: (cfg) => `${cfg.modelsDir}/boogu-image/lora`,
+		// fp8 dequants to f16 (~20 GB) by default — requantize to q8_0 at load to fit a 12 GB card via offload.
+		// Non-distilled edit model: real steps, no CFG (the edit signal rides the VL image conditioning). Tentative.
+		defaults: {
+			steps: 20,
+			cfgScale: 1.0,
+			diffusionType: "q8_0",
+			// Weights live in RAM (offload), but the sampling graph still OOMs a 12 GB card at edit
+			// resolution — bound it with segmented execution, same as ideogram on this hardware.
+			maxVram: 8,
+			streamLayers: true,
+			diffusionFlashAttn: true,
+			offloadToCpu: true,
+			vaeTiling: true,
 		},
 	},
 }

@@ -25,18 +25,23 @@ export interface ElementOptions {
 
 /** A standard visual object element (`desc` describes it). */
 export function obj(desc: string, opts: ElementOptions = {}): ObjElement {
-	const el: ObjElement = { type: "obj", desc }
-	if (opts.bbox) el.bbox = opts.bbox
-	if (opts.colorPalette) el.color_palette = opts.colorPalette
-	return el
+	return {
+		type: "obj",
+		...(opts.bbox ? { bbox: opts.bbox } : {}),
+		desc,
+		...(opts.colorPalette ? { color_palette: opts.colorPalette } : {}),
+	} as ObjElement
 }
 
 /** A typography element — `text` is the literal string to render, `desc` describes it. */
-export function text(text: string, desc: string, opts: ElementOptions = {}): TextElement {
-	const el: TextElement = { type: "text", text, desc }
-	if (opts.bbox) el.bbox = opts.bbox
-	if (opts.colorPalette) el.color_palette = opts.colorPalette
-	return el
+export function text(textVal: string, desc: string, opts: ElementOptions = {}): TextElement {
+	return {
+		type: "text",
+		...(opts.bbox ? { bbox: opts.bbox } : {}),
+		text: textVal,
+		desc,
+		...(opts.colorPalette ? { color_palette: opts.colorPalette } : {}),
+	} as TextElement
 }
 
 export interface IdeogramPromptInput {
@@ -47,17 +52,16 @@ export interface IdeogramPromptInput {
 	elements: IdeogramElement[]
 }
 
-/** Build a prompt from a flat, ergonomic input. */
+/** Build a prompt from a flat, ergonomic input with guaranteed strict key ordering. */
 export function ideogramPrompt(input: IdeogramPromptInput): IdeogramPrompt {
-	const prompt: IdeogramPrompt = {
+	return {
+		...(input.highLevel ? { high_level_description: input.highLevel } : {}),
+		...(input.style ? { style_description: input.style } : {}),
 		compositional_deconstruction: {
 			background: input.background,
 			elements: input.elements,
 		},
 	}
-	if (input.highLevel) prompt.high_level_description = input.highLevel
-	if (input.style) prompt.style_description = input.style
-	return prompt
 }
 
 export function serializeIdeogramPrompt(prompt: IdeogramPrompt): string {

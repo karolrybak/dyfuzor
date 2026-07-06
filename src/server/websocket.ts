@@ -4,11 +4,14 @@ import { join } from "node:path"
 import { ArkErrors } from "arktype"
 import type { Server, ServerWebSocket } from "bun"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
+import { type UpscaleOptions, upscale } from "../ai/upscale.ts"
 import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
 import { buildCatalog } from "../ai/catalog.ts"
 import { type CompleteOptions, complete, extractJson } from "../ai/llama.ts"
+import { magicPrompt } from "../ai/magic.ts"
 import { deleteLora, ensurePreview, importFromCivitai, listLoras } from "../ai/lora.ts"
+import { expandByName, listGenerators } from "../ai/promptgen.ts"
 import type { DyfuzorConfig } from "../ai/models.ts"
 import { type ModelId, modelIds } from "../ai/types.ts"
 import {
@@ -16,8 +19,10 @@ import {
 	type CompleteRequest,
 	type GenerateRequest,
 	type ServerMessage,
+	type UpscaleRequest,
 } from "../schema/websocket.ts"
 import { BrowserAgentHub } from "./browser-agent.ts"
+import { type ReproCommand, formatCommand } from "./command.ts"
 import { type Runner, apiError, handleChatCompletion, listModels } from "./openai.ts"
 import { type Logger, createLogger } from "./log.ts"
 import {
@@ -32,6 +37,13 @@ export type { GenerateRequest, ServerMessage } from "../schema/websocket.ts"
 
 /** Built web panel (Vite single-page app) served on `/` alongside the WS endpoint. */
 const WEB_DIST = join(import.meta.dir, "../../web/dist")
+
+/** Open CORS so a browser app on any origin can fetch the public capability catalog. */
+const CORS_HEADERS = {
+	"access-control-allow-origin": "*",
+	"access-control-allow-methods": "GET, OPTIONS",
+	"access-control-allow-headers": "content-type",
+} as const
 
 /** Per-connection data: a normal protocol client, or the Tampermonkey browser agent. */
 type WsData = { kind: "client" } | { kind: "agent" }
@@ -83,6 +95,8 @@ function promptSummary(prompt: string | IdeogramPrompt): string {
 	return `${head} +${count} element(s)`
 }
 
+const randomSeed = (): number => Math.floor(Math.random() * 0x7fffffff)
+
 function buildOptions(req: GenerateRequest, output: string, opts: ServeOptions): GenerateOptions {
 	const o: GenerateOptions = { model: req.model, prompt: req.prompt, output }
 	if (req.width !== undefined) o.width = req.width
@@ -130,8 +144,39 @@ async function handleGenerate(
 		if (mask.paths[0]) genOpts.maskImage = mask.paths[0]
 		if (req.verbose) genOpts.onLog = (line) => send(ws, { type: "log", line })
 
+		// When a generator is selected, expand it with the (resolved) seed and use that as the prompt —
+		// the SAME seed drives both the prompt roll and the image, so a seed reproduces both.
+		let usedPrompt: string | IdeogramPrompt = req.prompt
+		if (req.generator) {
+			// The grammar expands to a plain string, which `generate()` accepts for every model —
+			// json/Ideogram models take it as a free-text prompt instead of a structured object.
+			const seed = req.seed ?? randomSeed()
+			const expanded = await expandByName(req.generator, seed)
+			genOpts.prompt = expanded
+			genOpts.seed = seed
+			usedPrompt = expanded
+		}
+
 		const result = await generate(genOpts)
 		const bytes = await Bun.file(result.outputPath).bytes()
+		let command: string | undefined
+		if (
+			typeof usedPrompt === "string" &&
+			result.seed !== undefined &&
+			req.refImages === undefined &&
+			req.initImage === undefined &&
+			req.maskImage === undefined
+		) {
+			const repro: ReproCommand = { model: req.model, prompt: usedPrompt, seed: result.seed }
+			if (req.width !== undefined) repro.width = req.width
+			if (req.height !== undefined) repro.height = req.height
+			if (req.steps !== undefined) repro.steps = req.steps
+			if (req.cfgScale !== undefined) repro.cfgScale = req.cfgScale
+			if (req.guidance !== undefined) repro.guidance = req.guidance
+			if (req.negativePrompt !== undefined) repro.negativePrompt = req.negativePrompt
+			if (req.loras !== undefined && req.loras.length) repro.loras = req.loras
+			command = formatCommand(repro)
+		}
 		send(ws, {
 			type: "result",
 			seed: result.seed,
@@ -139,6 +184,8 @@ async function handleGenerate(
 			totalSec: result.totalSec,
 			mime: "image/png",
 			size: bytes.byteLength,
+			...(command !== undefined ? { command } : {}),
+			...(req.generator && typeof usedPrompt === "string" ? { prompt: usedPrompt } : {}),
 		})
 		ws.send(bytes)
 		const kb = (bytes.byteLength / 1024).toFixed(0)
@@ -158,6 +205,54 @@ async function handleGenerate(
 		}
 	} finally {
 		// Catapult the temp output + any decoded input images to the bin.
+		for (const f of [file, ...tmpImages]) await unlink(f).catch(() => {})
+	}
+}
+
+async function handleUpscale(
+	ws: ServerWebSocket<WsData>,
+	req: UpscaleRequest,
+	opts: ServeOptions,
+	log: Logger,
+	id: number,
+	signal: AbortSignal,
+): Promise<void> {
+	const file = join(opts.tmpDir ?? tmpdir(), `dyfuzor-upscale-${crypto.randomUUID()}.png`)
+	const tmp = opts.tmpDir ?? tmpdir()
+	const tmpImages: string[] = []
+	log(`#${id} ▶ upscaling…`)
+	try {
+		const { paths, temp } = await materializeImages(req.image, tmp)
+		tmpImages.push(...temp)
+		const input = paths[0]
+		if (!input) throw new Error("upscale: no input image provided")
+		const upscaleOpts: UpscaleOptions = { input, output: file, signal }
+		if (opts.config) upscaleOpts.config = opts.config
+		if (req.model) upscaleOpts.model = req.model
+		if (req.verbose) upscaleOpts.onLog = (line) => send(ws, { type: "log", line })
+		const result = await upscale(upscaleOpts)
+		const bytes = await Bun.file(result.outputPath).bytes()
+		send(ws, {
+			type: "result",
+			totalSec: result.totalSec,
+			mime: "image/png",
+			size: bytes.byteLength,
+		})
+		ws.send(bytes)
+		const kb = (bytes.byteLength / 1024).toFixed(0)
+		log(`#${id} ✓ upscale done — total ${result.totalSec}s, ${kb} kB`)
+	} catch (err) {
+		if (signal.aborted) {
+			log(`#${id} ⊘ aborted`)
+			try {
+				send(ws, { type: "error", message: "aborted" })
+			} catch {}
+		} else {
+			const message = err instanceof Error ? err.message : String(err)
+			log(`#${id} ✗ error: ${message.split("\n")[0] ?? message}`)
+			send(ws, { type: "error", message })
+		}
+	} finally {
 		for (const f of [file, ...tmpImages]) await unlink(f).catch(() => {})
 	}
 }
@@ -466,9 +561,54 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 			}
 			// Capability catalog: task → models + installed LoRAs (a client builds selectors from this).
 			if (path === "/catalog") {
+				if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS })
 				if (req.method !== "GET") return apiError(`use GET for /catalog (got ${req.method})`, 405)
 				log(`http ${req.method} ${rawPath}`)
-				return Response.json(await buildCatalog(options.config))
+				return Response.json(await buildCatalog(options.config), { headers: CORS_HEADERS })
+			}
+			// `GET /generators` lists generator names; `GET /generators?name=X&seed=N` previews the
+			// prompt that name+seed expands to (same code the real generation uses → exact preview).
+			if (path === "/generators") {
+				if (req.method !== "GET") return apiError(`use GET for /generators (got ${req.method})`, 405)
+				const params = new URL(req.url).searchParams
+				const name = params.get("name")
+				if (name === null) {
+					log(`http ${req.method} ${rawPath}`)
+					return Response.json({ generators: await listGenerators() })
+				}
+				const seedRaw = params.get("seed")
+				const seed = seedRaw !== null && seedRaw.trim() !== "" ? Number(seedRaw) : Number.NaN
+				if (!Number.isFinite(seed)) return apiError("need a numeric 'seed' to expand a generator")
+				try {
+					return Response.json({ prompt: await expandByName(name, Math.floor(seed)) })
+				} catch (err) {
+					return apiError(err instanceof Error ? err.message : String(err))
+				}
+			}
+			// `POST /magic { model, idea }` — expand a short idea into a full, model-tuned prompt via the
+			// LLM "magic prompt" guide. Runs on the GPU queue (it's a llama job). Returns `{ prompt }`.
+			if (path === "/magic") {
+				if (req.method !== "POST") return apiError(`use POST for /magic (got ${req.method})`, 405)
+				log(`http ${req.method} ${rawPath}`)
+				let body: { model?: unknown; idea?: unknown }
+				try {
+					body = (await req.json()) as typeof body
+				} catch {
+					return apiError("invalid JSON body")
+				}
+				if (!isModelId(body.model)) return apiError(`unknown or missing model "${String(body.model)}"`)
+				if (typeof body.idea !== "string" || !body.idea.trim()) return apiError("missing 'idea'")
+				const model = body.model
+				const idea = body.idea.trim()
+				try {
+					const result = await enqueue(() => magicPrompt(model, idea))
+					const prompt = typeof result === "string" ? result : JSON.stringify(result, null, 2)
+					return Response.json({ prompt })
+				} catch (err) {
+					const message = err instanceof Error ? err.message : String(err)
+					log(`magic ✗ ${message.split("\n")[0] ?? message}`)
+					return apiError(message, 502, "upstream_error")
+				}
 			}
 			// Push a message (and/or image) into the Matrix bot's rooms.
 			if (path === "/send-to-chat") {
@@ -577,6 +717,11 @@ export function startServer(options: ServeOptions = {}): Server<WsData> {
 					// `browser` isn't a GPU job — run it outside the GPU queue (can overlap generations).
 					if (parsed.model === "browser") void job().finally(clear)
 					else void enqueue(job).finally(clear)
+					return
+				}
+				if (parsed.type === "upscale") {
+					log(`#${id} ← upscale model=${parsed.model ?? "default"}`)
+					void enqueue(() => handleUpscale(ws, parsed, options, log, id, ac.signal)).finally(clear)
 					return
 				}
 				const size = `${parsed.width ?? "auto"}×${parsed.height ?? "auto"}`

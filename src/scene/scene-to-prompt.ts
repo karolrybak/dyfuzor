@@ -37,6 +37,7 @@ export interface SceneResult {
 	prompt: IdeogramPrompt
 	width: number
 	height: number
+	aspectRatio?: string
 }
 
 export interface SceneMetadata {
@@ -174,12 +175,25 @@ export function sceneToPrompt(
 		const desc = String(el.customData?.["desc"] ?? "").replace(/\s+/g, " ").trim()
 
 		if (el.customData?.["type"] === "text") {
-			const text = String(el.customData?.["text"] ?? "").trim()
-			if (!text) continue
-			texts.push({ type: "text", bbox, text, desc: desc || text, ...colorPalette })
+			const textVal = String(el.customData?.["text"] ?? "").trim()
+			if (!textVal) continue
+			// Zachowanie dokładnego schematu i kolejności kluczy dla elementu tekstowego
+			texts.push({
+				type: "text",
+				bbox,
+				text: textVal,
+				desc: desc || textVal,
+				...colorPalette,
+			})
 		} else {
 			if (!desc) continue
-			objects.push({ type: "obj", bbox, desc, ...colorPalette })
+			// Zachowanie dokładnego schematu i kolejności kluczy dla elementu graficznego
+			objects.push({
+				type: "obj",
+				bbox,
+				desc,
+				...colorPalette,
+			})
 		}
 	}
 

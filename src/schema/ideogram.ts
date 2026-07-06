@@ -62,7 +62,6 @@ export const ideogram = scope({
 	},
 })
 
-const exported = ideogram.export()
-
-export const Prompt = exported.Prompt
+export const {Prompt, StyleDescription} = ideogram.export()
 export type Prompt = typeof Prompt.infer
+export type StyleDescription = typeof StyleDescription.infer

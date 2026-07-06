@@ -45,13 +45,27 @@ body {
 	color: #fff;
 }
 
-.panel-wrap {
+/* --- Main workbench: Tools column on the left, Stage (when shown) fills the rest --- */
+.workbench {
 	flex: 1;
 	min-height: 0;
-	overflow: auto;
+	display: flex;
 }
 
-/* --- Scene (Excalidraw) view --- */
+.tools-col {
+	width: 400px;
+	flex-shrink: 0;
+	overflow: auto;
+	border-right: 1px solid #e0e0e0;
+	background: #fff;
+}
+
+.tools-col .app {
+	max-width: none;
+	margin: 0;
+}
+
+/* --- Scene (Excalidraw) — fills the two right columns next to the Tools panel --- */
 .scene {
 	flex: 1;
 	display: flex;
@@ -382,7 +396,7 @@ body {
 }
 
 .broadcast-row input[type="text"],
-.broadcast-row > input:not([type]) {
+.broadcast-row>input:not([type]) {
 	flex: 1;
 	min-width: 0;
 	padding: 7px 8px;
@@ -453,6 +467,47 @@ body {
 
 .prompt {
 	min-height: 80px;
+}
+
+/* --- magic wand prompt expander --- */
+.prompt-wrap {
+	position: relative;
+}
+
+.prompt-wrap .prompt {
+	width: 100%;
+}
+
+.magic-wand {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	width: 28px;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	font-size: 15px;
+	line-height: 1;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+	background: #fff;
+	color: #495057;
+	cursor: pointer;
+	opacity: 0.5;
+	transition: opacity 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.magic-wand:hover:not(:disabled) {
+	opacity: 1;
+	border-color: #1971c2;
+	color: #1971c2;
+}
+
+.magic-wand:disabled {
+	opacity: 0.3;
+	cursor: default;
 }
 
 .schema {
@@ -771,4 +826,375 @@ body {
 	font-size: 13px;
 	max-height: 480px;
 	overflow: auto;
+}
+
+/* --- reproduction command bar --- */
+.repro-cmd {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 8px 10px;
+	background: #f8f9fa;
+	border: 1px solid #e0e0e0;
+	border-radius: 6px;
+}
+
+.repro-cmd-text {
+	flex: 1;
+	min-width: 0;
+	font-family: ui-monospace, monospace;
+	font-size: 12px;
+	color: #495057;
+	word-break: break-all;
+	white-space: pre-wrap;
+}
+
+.repro-cmd-copy {
+	flex-shrink: 0;
+	padding: 4px 10px;
+	font: inherit;
+	font-size: 12px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+	background: #fff;
+	color: #495057;
+	cursor: pointer;
+}
+
+.repro-cmd-copy:hover {
+	border-color: #1971c2;
+	color: #1971c2;
+}
+
+/* --- generator dropdown --- */
+.genrow-generator {
+	flex: 2;
+}
+
+.genrow-generator select {
+	width: 100%;
+	padding: 7px 8px;
+	font: inherit;
+	font-size: 14px;
+	border: 1px solid #ced4da;
+	border-radius: 6px;
+	background: #fff;
+}
+
+/* --- expanded prompt from generator --- */
+.gen-prompt {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	background: #f8f9fa;
+	border: 1px solid #e0e0e0;
+	border-radius: 6px;
+}
+
+.gen-prompt-label {
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #868e96;
+}
+
+.gen-prompt-text {
+	font-family: ui-monospace, monospace;
+	font-size: 12px;
+	color: #495057;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* --- live seed preview (before generation) --- */
+.gen-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	background: #f8f9fa;
+	border: 1px solid #e0e0e0;
+	border-radius: 6px;
+}
+
+.gen-preview-label {
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #868e96;
+}
+
+.gen-preview-text {
+	font-family: ui-monospace, monospace;
+	font-size: 12px;
+	color: #495057;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.gen-preview.gen-preview-hint {
+	font-size: 12px;
+	color: #adb5bd;
+	font-style: italic;
+}
+
+
+.scene {
+	display: flex;
+	height: 100vh;
+	width: 100vw;
+	font-family: system-ui, -apple-system, sans-serif;
+}
+
+.scene .canvas {
+	flex: 1;
+	height: 100%;
+}
+
+.scene .side {
+	width: 380px;
+	padding: 6px;
+	background: #ffffff;
+	border-left: 1px solid #e0e0e0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	overflow-y: auto;
+	box-sizing: border-box;
+	font-size: 12px;
+}
+
+.scene label.col {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.scene label.col span {
+	font-weight: 600;
+	color: #444;
+}
+
+.scene .row-inputs {
+	display: flex;
+	gap: 12px;
+}
+
+.scene .row-inputs>label {
+	flex: 1;
+}
+
+.scene input[type="text"],
+.scene textarea,
+.scene select {
+	font-size: 10px;
+	padding: 4px 6px;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	width: 100%;
+	box-sizing: border-box;
+	transition: border-color 0.2s;
+}
+
+.scene input[type="text"]:focus,
+.scene textarea:focus,
+.scene select:focus {
+	border-color: #0066ff;
+	outline: none;
+}
+
+.scene textarea {
+	resize: vertical;
+	min-height: 64px;
+}
+
+.scene .row-toggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+	font-weight: 600;
+	color: #333;
+	user-select: none;
+}
+
+.scene .elements-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.scene .element-row {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.scene .element-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.scene .element-type {
+	flex: 0 0 auto;
+	font-weight: 700;
+	padding: 2px 6px;
+	border-radius: 4px;
+}
+
+.scene .element-badge {
+	font-weight: 700;
+	color: #333;
+	word-break: break-all;
+}
+
+.scene .row {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.scene .row span {
+	color: #666;
+}
+
+.scene .actions {
+	display: flex;
+	gap: 10px;
+	margin-top: 5px;
+}
+
+.scene .actions button {
+	flex: 1;
+	padding: 10px 16px;
+	border: none;
+	border-radius: 6px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: opacity 0.2s;
+}
+
+.scene .actions button.primary {
+	background: #0066ff;
+	color: white;
+}
+
+.scene .actions button.secondary {
+	background: #f0f0f0;
+	color: #333;
+}
+
+.scene .actions button.stop {
+	background: #ff3b30;
+	color: white;
+}
+
+.scene .actions button:hover {
+	opacity: 0.9;
+}
+
+.scene .status {
+	color: #555;
+	background: #f5f5f5;
+	padding: 8px 12px;
+	border-radius: 6px;
+	word-break: break-all;
+}
+
+.scene img.result {
+	width: 100%;
+	border-radius: 8px;
+	margin-top: 8px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.scene .result-text {
+	background: #272822;
+	color: #f8f8f2;
+	padding: 12px;
+	border-radius: 6px;
+	overflow-x: auto;
+	max-height: 250px;
+}
+
+/* Spacious and elegant styling for color palette grids */
+.scene .palette-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+.scene .palette-grid {
+	display: grid;
+	grid-template-columns: repeat(6, 1fr);
+	gap: 8px;
+}
+
+.scene .palette-item {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	position: relative;
+}
+
+.scene .palette-item .swatch {
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	cursor: pointer;
+	box-sizing: border-box;
+}
+
+.scene .palette-item .swatch.active {
+	outline: 2px solid #1971c2;
+	outline-offset: 1px;
+}
+
+.scene .palette-editor .swatch-popover {
+	margin-top: 4px;
+}
+
+.scene .palette-item button.remove-color {
+	background: #ff3b30;
+	color: white;
+	border: none;
+	border-radius: 50%;
+	width: 16px;
+	height: 16px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	position: absolute;
+	top: -5px;
+	right: -5px;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.scene button.add-color {
+	width: 40px;
+	background: #fdfdfd;
+	border: 1px dashed #ccc;
+	border-radius: 6px;
+	font-weight: 600;
+	cursor: pointer;
+	color: #555;
+	text-align: center;
+	display: inline-block;
+	transition: background 0.2s;
+}
+
+.scene button.add-color:hover {
+	background: #f5f5f5;
+}
+
+.selects select, input[type="text"], input[type="number"] {
+	width: 100%;
 }

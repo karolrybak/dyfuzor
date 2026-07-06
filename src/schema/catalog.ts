@@ -6,7 +6,7 @@ import type { LoraEntry } from "../ai/lora-types.ts"
  * and browser clients can import them. See `buildCatalog` for how they're populated.
  */
 
-export type TaskId = "generate" | "edit" | "img2img" | "inpaint" | "vision" | "complete"
+export type TaskId = "generate" | "edit" | "img2img" | "inpaint" | "vision" | "complete" | "upscale"
 
 /** One selectable model within a task. Image-only and llama-only fields are filled as relevant. */
 export interface CatalogModel {

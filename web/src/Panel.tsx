@@ -10,17 +10,33 @@ const SIZE_PRESETS = [512, 768, 1024, 1536] as const
 /** Snap to a multiple of 16, clamped to the sd.cpp-supported range. */
 const snap16 = (n: number) => Math.max(16, Math.min(2048, Math.round(n / 16) * 16))
 
-type Result = { kind: "image"; url: string } | { kind: "text"; text: string } | null
+type Result = { kind: "image"; url: string; command?: string; prompt?: string } | { kind: "text"; text: string } | null
 
-export function Panel() {
+interface PanelProps {
+	/** Prompt is lifted to App so the Stage can drive it for Ideogram models. */
+	prompt: string
+	onPromptChange: (prompt: string) => void
+	/** Output size is lifted too so the Stage can sync the frame-derived dimensions. */
+	width: number
+	height: number
+	onSizeChange: (width: number, height: number) => void
+	/** Report the current task/model up so App can decide whether to show the Stage. */
+	onSelectionChange: (task: string, model: string) => void
+}
+
+export function Panel({
+	prompt,
+	onPromptChange,
+	width,
+	height,
+	onSizeChange,
+	onSelectionChange,
+}: PanelProps) {
 	// The server's /catalog is the single source of truth for tasks → models (and which inputs each
 	// needs). We fetch it once and build every selector from it, so nothing here is hand-kept.
 	const [tasks, setTasks] = useState<CatalogTask[] | null>(null)
 	const [task, setTask] = useState<string>("")
 	const [model, setModel] = useState<string>("")
-	const [width, setWidth] = useState(1024)
-	const [height, setHeight] = useState(1024)
-	const [prompt, setPrompt] = useState("")
 	const [negative, setNegative] = useState("")
 	// Empty string = "use the model default" (the server fills it in).
 	const [seed, setSeed] = useState("")
@@ -38,9 +54,18 @@ export function Panel() {
 	const [chatText, setChatText] = useState("")
 	const [chatImg, setChatImg] = useState(true)
 	const [chatMsg, setChatMsg] = useState("")
+	const [generators, setGenerators] = useState<string[]>([])
+	const [generator, setGenerator] = useState("")
+	const [genPreview, setGenPreview] = useState("")
+	const [magicBusy, setMagicBusy] = useState(false)
 	const fileRef = useRef<HTMLInputElement>(null)
 
 	const def = tasks?.find((t) => t.id === task)
+
+	// Report the current task/model up so App can switch the Stage in/out for Ideogram.
+	useEffect(() => {
+		onSelectionChange(task, model)
+	}, [task, model, onSelectionChange])
 
 	// Load the catalog on mount and select the first task/model.
 	useEffect(() => {
@@ -60,6 +85,52 @@ export function Panel() {
 			}
 		})()
 	}, [])
+
+	// Load the list of seeded prompt generators on mount.
+	useEffect(() => {
+		void (async () => {
+			try {
+				const r = await fetch("/generators")
+				if (r.ok) {
+					const j = (await r.json()) as { generators?: string[] }
+					setGenerators(j.generators ?? [])
+				}
+			} catch {
+				// generators are optional — silently ignore failures
+			}
+		})()
+	}, [])
+
+	// Live-preview the expanded prompt when a generator + numeric seed are both set.
+	useEffect(() => {
+		if (generator === "") {
+			setGenPreview("")
+			return
+		}
+		const parsed = seed.trim() !== "" && Number.isFinite(Number(seed)) ? Number(seed) : undefined
+		if (parsed === undefined) {
+			setGenPreview("")
+			return
+		}
+		let ignore = false
+		const timer = setTimeout(() => {
+			void (async () => {
+				try {
+					const r = await fetch(
+						`/generators?name=${encodeURIComponent(generator)}&seed=${parsed}`,
+					)
+					const j = (await r.json()) as { prompt?: string; error?: { message: string } }
+					if (!ignore) setGenPreview(r.ok ? (j.prompt ?? "") : "")
+				} catch {
+					if (!ignore) setGenPreview("")
+				}
+			})()
+		}, 200)
+		return () => {
+			ignore = true
+			clearTimeout(timer)
+		}
+	}, [generator, seed])
 
 	const chooseTask = useCallback(
 		(id: string) => {
@@ -84,12 +155,11 @@ export function Panel() {
 		// Match the output size to the input so img2img / inpaint don't rescale it.
 		const probe = new Image()
 		probe.onload = () => {
-			setWidth(snap16(probe.naturalWidth))
-			setHeight(snap16(probe.naturalHeight))
+			onSizeChange(snap16(probe.naturalWidth), snap16(probe.naturalHeight))
 		}
 		probe.onerror = () => setStatus("couldn't read image dimensions — output size unchanged")
 		probe.src = url
-	}, [])
+	}, [onSizeChange])
 
 	// Ctrl+V anywhere pastes an image.
 	useEffect(() => {
@@ -103,6 +173,10 @@ export function Panel() {
 
 	const buildRequest = useCallback((): ClientRequest => {
 		if (!def) throw new Error("no task selected")
+		if (def.id === "upscale") {
+			if (!image) throw new Error("upscale needs an input image")
+			return { type: "upscale", image, model: model || undefined } as unknown as ClientRequest
+		}
 		const req: Record<string, unknown> =
 			def.output === "image"
 				? { type: "generate", model, prompt }
@@ -129,6 +203,7 @@ export function Panel() {
 			if (cf !== undefined) req.cfgScale = cf
 			if (negative.trim()) req.negativePrompt = negative.trim()
 		}
+		if (def.output === "image" && generator) req.generator = generator
 		if (def.supportsSchema && schema.trim()) req.schema = schema.trim()
 		if (def.output === "text") req.maxTokens = maxTokens
 		return req as unknown as ClientRequest
@@ -146,6 +221,7 @@ export function Panel() {
 		steps,
 		cfg,
 		negative,
+		generator,
 		schema,
 		maxTokens,
 	])
@@ -168,9 +244,12 @@ export function Panel() {
 			if (res.kind === "image") {
 				setResult((prev) => {
 					if (prev?.kind === "image") URL.revokeObjectURL(prev.url)
-					return { kind: "image", url: URL.createObjectURL(res.blob) }
+					const r: Result = { kind: "image", url: URL.createObjectURL(res.blob) }
+					if (res.command) r.command = res.command
+					if (res.prompt) r.prompt = res.prompt
+					return r
 				})
-				setStatus(`done — seed ${res.seed}, ${res.totalSec}s`)
+				setStatus(res.seed !== undefined ? `done — seed ${res.seed}, ${res.totalSec}s` : `done — ${res.totalSec}s`)
 			} else {
 				const text = res.json != null ? JSON.stringify(res.json, null, 2) : res.text
 				setResult({ kind: "text", text })
@@ -186,7 +265,11 @@ export function Panel() {
 	// Test the bot's broadcast endpoint: push text (+ the current result image) to its rooms.
 	const sendToChat = useCallback(async () => {
 		const body: { text?: string; image?: string } = {}
-		if (chatText.trim()) body.text = chatText.trim()
+		let text = chatText.trim()
+		if (chatImg && result?.kind === "image" && result.command) {
+			text = text ? `${text}\n${result.command}` : result.command
+		}
+		if (text) body.text = text
 		if (chatImg && result?.kind === "image") {
 			body.image = await fileToDataUrl(await (await fetch(result.url)).blob())
 		}
@@ -215,6 +298,30 @@ export function Panel() {
 		}
 	}, [chatText, chatImg, result])
 
+	const runMagic = useCallback(async () => {
+		if (!prompt.trim() || magicBusy) return
+		setMagicBusy(true)
+		setStatus("✨ expanding prompt…")
+		try {
+			const res = await fetch("/magic", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model, idea: prompt }),
+			})
+			const json = (await res.json()) as { prompt?: string; error?: { message: string } }
+			if (res.ok && json.prompt) {
+				onPromptChange(json.prompt)
+				setStatus("✨ prompt expanded")
+			} else {
+				setStatus(`✨ magic failed: ${json.error?.message ?? res.statusText}`)
+			}
+		} catch (err) {
+			setStatus(`✨ magic failed: ${err instanceof Error ? err.message : String(err)}`)
+		} finally {
+			setMagicBusy(false)
+		}
+	}, [prompt, magicBusy, model, onPromptChange])
+
 	if (!tasks || !def) {
 		return (
 			<div className="app">
@@ -241,7 +348,7 @@ export function Panel() {
 					<select value={model} onChange={(e) => setModel(e.target.value)}>
 						{def.models.map((m) => (
 							<option key={m.id} value={m.id} title={m.description}>
-								{m.id}
+								{def.id === "upscale" ? (m.description || m.id) : m.id}
 							</option>
 						))}
 					</select>
@@ -259,8 +366,8 @@ export function Panel() {
 								max={2048}
 								step={16}
 								value={width}
-								onChange={(e) => setWidth(Number(e.target.value) || 16)}
-								onBlur={(e) => setWidth(snap16(Number(e.target.value) || 16))}
+								onChange={(e) => onSizeChange(Number(e.target.value) || 16, height)}
+								onBlur={(e) => onSizeChange(snap16(Number(e.target.value) || 16), height)}
 							/>
 						</label>
 						<span className="dim-x">×</span>
@@ -272,18 +379,15 @@ export function Panel() {
 								max={2048}
 								step={16}
 								value={height}
-								onChange={(e) => setHeight(Number(e.target.value) || 16)}
-								onBlur={(e) => setHeight(snap16(Number(e.target.value) || 16))}
+								onChange={(e) => onSizeChange(width, Number(e.target.value) || 16)}
+								onBlur={(e) => onSizeChange(width, snap16(Number(e.target.value) || 16))}
 							/>
 						</label>
 						<button
 							type="button"
 							className="dim-swap"
 							title="swap width / height"
-							onClick={() => {
-								setWidth(height)
-								setHeight(width)
-							}}
+							onClick={() => onSizeChange(height, width)}
 						>
 							⇄
 						</button>
@@ -294,10 +398,7 @@ export function Panel() {
 								key={s}
 								type="button"
 								className={width === s && height === s ? "on" : ""}
-								onClick={() => {
-									setWidth(s)
-									setHeight(s)
-								}}
+								onClick={() => onSizeChange(s, s)}
 							>
 								{s}²
 							</button>
@@ -363,14 +464,30 @@ export function Panel() {
 				</label>
 			)}
 
-			<textarea
-				className="prompt"
-				placeholder={def.id === "edit" ? "describe the edit…" : "prompt…"}
-				value={prompt}
-				onChange={(e) => setPrompt(e.target.value)}
-			/>
+			{def.id !== "upscale" && (
+				<div className="prompt-wrap">
+					<textarea
+						className="prompt"
+						placeholder={generator ? `prompt set by generator "${generator}"` : def.id === "edit" ? "describe the edit…" : "prompt…"}
+						disabled={generator !== ""}
+						value={prompt}
+						onChange={(e) => onPromptChange(e.target.value)}
+					/>
+					{def.output === "image" && def.models.find((m) => m.id === model)?.promptKind !== "json" && generator === "" && (
+						<button
+							type="button"
+							className="magic-wand"
+							title="expand this idea into a full prompt"
+							disabled={magicBusy || !prompt.trim()}
+							onClick={() => void runMagic()}
+						>
+							{magicBusy ? "⏳" : "🪄"}
+						</button>
+					)}
+				</div>
+			)}
 
-			{def.output === "image" && (
+			{def.output === "image" && def.id !== "upscale" && (
 				<>
 					<textarea
 						className="prompt negative"
@@ -412,6 +529,33 @@ export function Panel() {
 							/>
 						</label>
 					</div>
+					{generators.length > 0 && (
+						<div className="genrow">
+							<label className="genrow-generator">
+								<span>generator</span>
+								<select value={generator} onChange={(e) => setGenerator(e.target.value)}>
+									<option value="">(none)</option>
+									{generators.map((g) => (
+										<option key={g} value={g}>{g}</option>
+									))}
+								</select>
+							</label>
+						</div>
+					)}
+					{generator !== "" && (
+						genPreview
+							? (
+								<div className="gen-preview">
+									<span className="gen-preview-label">preview (seed {seed})</span>
+									<code className="gen-preview-text">{genPreview}</code>
+								</div>
+							)
+							: (
+								<div className="gen-preview gen-preview-hint">
+									set a seed to preview the prompt (blank = random each generation)
+								</div>
+							)
+					)}
 				</>
 			)}
 
@@ -420,7 +564,7 @@ export function Panel() {
 					model={model}
 					value={loras}
 					onChange={setLoras}
-					onInsertPrompt={(t) => setPrompt((p) => (p.trim() ? `${p.trimEnd()}, ${t}` : t))}
+					onInsertPrompt={(t) => onPromptChange(prompt.trim() ? `${prompt.trimEnd()}, ${t}` : t)}
 				/>
 			)}
 
@@ -453,6 +597,27 @@ export function Panel() {
 			</button>
 
 			<div className="status">{status}</div>
+
+			{result?.kind === "image" && result.command && (
+				<div className="repro-cmd">
+					<code className="repro-cmd-text">{result.command}</code>
+					<button
+						type="button"
+						className="repro-cmd-copy"
+						title="copy the regeneration command"
+						onClick={() => void navigator.clipboard.writeText(result.command ?? "")}
+					>
+						copy
+					</button>
+				</div>
+			)}
+
+			{result?.kind === "image" && result.prompt && (
+				<div className="gen-prompt">
+					<span className="gen-prompt-label">expanded prompt</span>
+					<code className="gen-prompt-text">{result.prompt}</code>
+				</div>
+			)}
 
 			{result?.kind === "image" && (
 				<a href={result.url} download="dyfuzor.png">

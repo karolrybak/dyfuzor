@@ -379,7 +379,7 @@ export async function handleChatCompletion(
 			`stream=${body.stream ?? false} tools=${body.tools?.length ?? 0}`,
 	)
 
-	const { system, prompt } = messagesToPrompt(body.messages)
+	const { system, prompt } = body.model !== "browser" ? messagesToPrompt(body.messages) : messagesToPrompt([body.messages.pop()!])
 	const c = buildConstraint(body)
 	const fullPrompt = c.promptSuffix ? prompt + c.promptSuffix : prompt
 	// For auto we don't hard-constrain; for forced/required/json we do.

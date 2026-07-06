@@ -7,7 +7,7 @@ export const WS_URL = import.meta.env.DEV
 	: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`
 
 export type RunResult =
-	| { kind: "image"; blob: Blob; seed: number | undefined; totalSec: number | undefined }
+	| { kind: "image"; blob: Blob; seed: number | undefined; totalSec: number | undefined; command: string | undefined; prompt: string | undefined }
 	| { kind: "completion"; text: string; json: unknown; tokens: number | undefined }
 
 /** Send one request and resolve with the image (generate/edit) or completion (vision/complete). */
@@ -47,7 +47,7 @@ export function runOverWs(
 				return
 			}
 			const blob = new Blob([event.data as ArrayBuffer], { type: meta?.mime ?? "image/png" })
-			done(() => resolve({ kind: "image", blob, seed: meta?.seed, totalSec: meta?.totalSec }))
+			done(() => resolve({ kind: "image", blob, seed: meta?.seed, totalSec: meta?.totalSec, command: meta?.command, prompt: meta?.prompt }))
 		})
 	})
 }

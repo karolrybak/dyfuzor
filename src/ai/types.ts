@@ -8,6 +8,9 @@ export const modelIds = [
 	"ideogram4-q4",
 	"flux-kontext",
 	"wai-anima",
+	"krea2-raw",
+	"krea2-turbo",
+	"boogu-edit",
 ] as const
 export type ModelId = (typeof modelIds)[number]
 

@@ -1,23 +1,34 @@
 import { existsSync, readFileSync } from "node:fs"
-import { unlink } from "node:fs/promises"
+import { copyFile, mkdir, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import type { MatrixEvent, Room } from "matrix-js-sdk"
 import { type GenerateOptions, generate } from "../ai/generate.ts"
+import { upscale } from "../ai/upscale.ts"
+import { magicPrompt } from "../ai/magic.ts"
+import type { IdeogramPrompt } from "../ai/ideogram.ts"
 import { complete } from "../ai/llama.ts"
 import type { LlamaModelId } from "../ai/llama-models.ts"
 import { listLoras } from "../ai/lora.ts"
-import { type DyfuzorConfig, models } from "../ai/models.ts"
+import { expandByName, listGenerators } from "../ai/promptgen.ts"
+import { type DyfuzorConfig, defaultConfig, models } from "../ai/models.ts"
 import {
 	chatText as buildChatText,
 	cleanPrompt,
 	fetchOnThisDay,
 	imagePromptInstruction,
-	isDateSpec,
 	parseDate,
 	pickEvent,
 } from "../ai/onthisday.ts"
 import { type ModelId, modelIds } from "../ai/types.ts"
+import {
+	type ReproCommand,
+	type ReproLora,
+	TRIGGER,
+	USAGE,
+	formatCommand,
+	parseCommand,
+} from "./command.ts"
 import { createLogger, type Logger } from "./log.ts"
 import { enqueue } from "./queue.ts"
 
@@ -25,8 +36,8 @@ import { enqueue } from "./queue.ts"
 // quality). Its own size, independent of the small fast-chat default, so plain `!dyfuzor <prompt>`
 // stays quick while the daily image renders at full resolution (matches the daily script).
 const OTD_PROMPT_MODEL = (process.env["DYFUZOR_PROMPT_MODEL"] ?? "qwen2.5-coder-7b") as LlamaModelId
-const OTD_IMAGE_MODEL = (process.env["DYFUZOR_IMAGE_MODEL"] ?? "klein-9b") as ModelId
-const OTD_SIZE = Number(process.env["DYFUZOR_OTD_SIZE"] ?? process.env["DYFUZOR_SIZE"] ?? 1024)
+const OTD_IMAGE_MODEL = (process.env["DYFUZOR_IMAGE_MODEL"] ?? "krea2-turbo") as ModelId
+const OTD_SIZE = 1024
 
 type Sdk = typeof import("matrix-js-sdk")
 type MatrixClient = ReturnType<Sdk["createClient"]>
@@ -50,8 +61,6 @@ const quietLogger: MatrixLogger = {
  */
 export type MatchFn = (body: string) => string | null
 
-const TRIGGER = "!dyfuzor"
-
 /** Default trigger: `!dyfuzor <prompt>` → `<prompt>` (case-insensitive). */
 export function matchTrigger(body: string): string | null {
 	const t = body.trim()
@@ -62,62 +71,10 @@ export function matchTrigger(body: string): string | null {
 	return rest.trim() || null
 }
 
-/**
- * A parsed `!dyfuzor` command:
- * - `!dyfuzor`                       → `listModels`
- * - `!dyfuzor@<model>`               → `listLoras` for that model
- * - `!dyfuzor@<model> <prompt>`      → `generate` (no LoRA)
- * - `!dyfuzor@<model>:<l1>,<l2> …`   → `generate` with those LoRAs
- * - `!dyfuzor <prompt>`              → `generate` on the default fast model
- */
-export type BotCommand =
-	| { kind: "listModels" }
-	| { kind: "listLoras"; model: string }
-	| { kind: "generate"; model: string | null; prompt: string; loras: string[] }
-	/** `!dyfuzor today` / `!dyfuzor May 12` — a random Wikipedia "on this day" image. */
-	| { kind: "onThisDay"; spec: string }
-
-export function parseCommand(body: string): BotCommand | null {
-	const t = body.trim()
-	if (!t.toLowerCase().startsWith(TRIGGER)) return null
-	let rest = t.slice(TRIGGER.length)
-	// Boundary: the trigger must be followed by end, whitespace, or the `@model` selector.
-	if (rest && !/^[\s@]/.test(rest)) return null
-	rest = rest.trim()
-	if (rest === "") return { kind: "listModels" }
-	if (rest.startsWith("@")) {
-		const after = rest.slice(1)
-		const ws = after.search(/\s/)
-		const spec = ws === -1 ? after : after.slice(0, ws)
-		const prompt = ws === -1 ? "" : after.slice(ws).trim()
-		const [modelName, loraStr] = spec.split(":")
-		if (!modelName) return { kind: "listModels" }
-		const loras = loraStr
-			? loraStr
-					.split(",")
-					.map((s) => s.trim())
-					.filter(Boolean)
-			: []
-		if (!prompt) return { kind: "listLoras", model: modelName }
-		return { kind: "generate", model: modelName, prompt, loras }
-	}
-	// A bare date spec ("today", "May 12") → on-this-day; anything else is a generation prompt.
-	// Require parseDate to actually resolve so e.g. "robot 12" (looks date-ish, isn't) still generates.
-	if (isDateSpec(rest) && parseDate(rest, new Date())) return { kind: "onThisDay", spec: rest }
-	return { kind: "generate", model: null, prompt: rest, loras: [] }
-}
-
 /** Image models that can do text-to-image (what `!dyfuzor` lists). */
 function generateModels(): ModelId[] {
 	return (modelIds as readonly ModelId[]).filter((id) => models[id].modes.includes("generate"))
 }
-
-const USAGE =
-	"\n\n!dyfuzor <prompt> — quick (default model)\n" +
-	"!dyfuzor@<model> <prompt>\n" +
-	"!dyfuzor@<model>:<lora> <prompt>\n" +
-	"!dyfuzor@<model> — list its LoRAs\n" +
-	"!dyfuzor today  ·  !dyfuzor May 12 — a random Wikipedia 'on this day' image"
 
 function modelsMessage(defaultModel: ModelId): string {
 	const list = generateModels()
@@ -150,9 +107,9 @@ export interface MatrixOptions {
 	deviceId?: string
 	/** Decide whether/what to generate from a message. Default: {@link matchTrigger}. */
 	match?: MatchFn
-	/** Model for bot generations (default `klein-4b`). */
+	/** Model for bot generations (default `krea2-turbo` — distilled, few-step, fast). */
 	model?: ModelId
-	/** Output size (default 512²; chat turnaround stays fast). */
+	/** Output size (default 1024×512; `krea2-turbo` keeps turnaround fast even at this size). */
 	width?: number
 	height?: number
 	/** Auto-join rooms the bot is invited to (default `true`). */
@@ -244,26 +201,125 @@ interface RunConfig {
 	tmpDir?: string
 }
 
-/** Generate from a prompt (on `model`, optional `loras`) and post the PNG back as an `m.image`. */
+interface GenSpec {
+	prompt: string | IdeogramPrompt
+	loras: ReproLora[]
+	label?: string
+	seed?: number
+	width?: number
+	height?: number
+	steps?: number
+	cfgScale?: number
+	guidance?: number
+	negativePrompt?: string
+}
+
+/**
+ * Everything needed to reroll or favorite an image the bot posted.
+ * Keyed by the Matrix event_id of the image message.
+ */
+interface PostedImage {
+	roomId: string
+	model: ModelId
+	prompt: string | IdeogramPrompt
+	loras: ReproLora[]
+	seed: number | undefined
+	width: number | undefined
+	height: number | undefined
+	steps?: number
+	cfgScale?: number
+	guidance?: number
+	negativePrompt?: string
+	/** Absolute path to the archived PNG; undefined when archiving was disabled or failed. */
+	archivedPath?: string
+}
+
+/**
+ * Bounded FIFO map of images the bot has posted (event_id → spec).
+ * Gating: only image event_ids present here trigger reroll/random-lora/favorite;
+ * reactions to command messages or other users' messages are silently ignored.
+ * Capped at POSTED_IMAGES_LIMIT to prevent unbounded memory growth on long uptime.
+ */
+const POSTED_IMAGES_LIMIT = 500
+const postedImages = new Map<string, PostedImage>()
+
+function registerPostedImage(eventId: string, spec: PostedImage): void {
+	// FIFO evict: delete the oldest entry when we hit the cap.
+	if (postedImages.size >= POSTED_IMAGES_LIMIT) {
+		const oldest = postedImages.keys().next().value
+		if (oldest !== undefined) postedImages.delete(oldest)
+	}
+	postedImages.set(eventId, spec)
+}
+
+/**
+ * Per-command reaction status tracker. Holds the current reaction event id and lets callers
+ * advance through stages by calling `set(emoji)`. Each `set` redacts the previous reaction
+ * (best-effort) and sends a new one, then remembers the new event id.
+ *
+ * All Matrix calls inside are fire-and-forget — a failed reaction must never break generation.
+ */
+interface StatusReaction {
+	set: (emoji: string) => Promise<void>
+}
+
+function makeStatus(
+	client: MatrixClient,
+	roomId: string,
+	targetEventId: string,
+): StatusReaction {
+	let prevEventId: string | undefined
+
+	const set = async (emoji: string): Promise<void> => {
+		try {
+			if (prevEventId) {
+				await client.redactEvent(roomId, prevEventId).catch(() => {})
+				prevEventId = undefined
+			}
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const res = await (client.sendEvent as (r: string, t: string, c: unknown) => Promise<{ event_id: string }>)(
+				roomId,
+				"m.reaction",
+				{ "m.relates_to": { rel_type: "m.annotation", event_id: targetEventId, key: emoji } },
+			)
+			prevEventId = res.event_id
+		} catch {
+			// Best-effort: swallow errors so reactions never break generation
+		}
+	}
+
+	return { set }
+}
+
+/** Generate from a GenSpec (on `model`) and post the PNG + repro command back to the room. */
 async function runOne(
 	client: MatrixClient,
 	roomId: string,
-	prompt: string,
 	model: ModelId,
-	loras: string[],
+	gen: GenSpec,
 	cfg: RunConfig,
 	emit: (e: MatrixBotEvent) => void,
+	status?: StatusReaction,
 ): Promise<void> {
 	const file = join(cfg.tmpDir ?? tmpdir(), `dyfuzor-matrix-${crypto.randomUUID()}.png`)
+	const width = gen.width ?? cfg.width
+	const height = gen.height ?? cfg.height
+	const label = gen.label ?? (typeof gen.prompt === "string" ? gen.prompt : "magic")
+	await status?.set("🎨")
 	try {
 		const opts: GenerateOptions = {
 			model,
-			prompt,
+			prompt: gen.prompt,
 			output: file,
-			width: cfg.width,
-			height: cfg.height,
+			width,
+			height,
 		}
-		if (loras.length) opts.loras = loras.map((name) => ({ name }))
+		if (gen.loras.length) opts.loras = gen.loras
+		if (gen.seed !== undefined) opts.seed = gen.seed
+		if (gen.steps !== undefined) opts.steps = gen.steps
+		if (gen.cfgScale !== undefined) opts.cfgScale = gen.cfgScale
+		if (gen.guidance !== undefined) opts.guidance = gen.guidance
+		if (gen.negativePrompt !== undefined) opts.negativePrompt = gen.negativePrompt
 		if (cfg.config) opts.config = cfg.config
 		const result = await generate(opts)
 		const bytes = await Bun.file(result.outputPath).bytes()
@@ -271,21 +327,77 @@ async function runOne(
 		// NOTE: in encrypted rooms the event is encrypted but the media itself is a plain
 		// mxc:// (not an encrypted attachment) — simplest path. Upgrade to encrypted files
 		// later if the image bytes must stay E2EE too.
-		await client.sendImageMessage(
+		const imgMsg = await (client.sendImageMessage as (r: string, u: string, i: unknown, n: string) => Promise<{ event_id: string }>)(
 			roomId,
 			up.content_uri,
-			{ mimetype: "image/png", w: cfg.width, h: cfg.height, size: bytes.byteLength },
+			{ mimetype: "image/png", w: width, h: height, size: bytes.byteLength },
 			"dyfuzor.png",
 		)
-		emit({ type: "done", roomId, prompt, totalSec: result.totalSec })
+		// Register the posted image so emoji reactions (🎲 reroll, 🎰 random-lora, ❤️ favorite)
+		// can reference it. Uses the RESOLVED seed so a reroll's "same prompt" is honest.
+		// exactOptionalPropertyTypes requires conditional assignment for optional fields.
+		if (imgMsg.event_id) {
+			const posted: PostedImage = {
+				roomId,
+				model,
+				prompt: gen.prompt,
+				loras: gen.loras,
+				seed: result.seed,
+				width,
+				height,
+			}
+			if (gen.steps !== undefined) posted.steps = gen.steps
+			if (gen.cfgScale !== undefined) posted.cfgScale = gen.cfgScale
+			if (gen.guidance !== undefined) posted.guidance = gen.guidance
+			if (gen.negativePrompt !== undefined) posted.negativePrompt = gen.negativePrompt
+			if (result.archivedPath !== undefined) posted.archivedPath = result.archivedPath
+			registerPostedImage(imgMsg.event_id, posted)
+		}
+		if (result.seed !== undefined && typeof gen.prompt === "string") {
+			const repro: ReproCommand = { model, prompt: gen.prompt, seed: result.seed, width, height }
+			if (gen.loras.length) repro.loras = gen.loras
+			if (gen.steps !== undefined) repro.steps = gen.steps
+			if (gen.cfgScale !== undefined) repro.cfgScale = gen.cfgScale
+			if (gen.guidance !== undefined) repro.guidance = gen.guidance
+			if (gen.negativePrompt !== undefined) repro.negativePrompt = gen.negativePrompt
+			await client.sendTextMessage(roomId, formatCommand(repro)).catch(() => {})
+		}
+		await status?.set("✅")
+		// Add hint reactions after all text messages are sent so the SDK queue doesn't race.
+		if (imgMsg.event_id) void addHintReactions(client, roomId, imgMsg.event_id).catch(() => {})
+		emit({ type: "done", roomId, prompt: label, totalSec: result.totalSec })
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err)
-		emit({ type: "error", roomId, prompt, message })
+		await status?.set("❌")
+		emit({ type: "error", roomId, prompt: label, message })
 		await client.sendTextMessage(roomId, `dyfuzor ✗ ${message.split("\n")[0]}`).catch(() => {})
 	} finally {
 		await unlink(file).catch(() => {})
 	}
 }
+
+/** Magic prompt: expand `idea` into a full prompt for `model`, then generate + post like runOne. */
+async function runMagic(
+	client: MatrixClient,
+	roomId: string,
+	model: ModelId,
+	idea: string,
+	cfg: RunConfig,
+	emit: (e: MatrixBotEvent) => void,
+	status?: StatusReaction,
+): Promise<void> {
+	try {
+		const prompt = await magicPrompt(model, idea)
+		await runOne(client, roomId, model, { prompt, loras: [], label: idea }, cfg, emit, status)
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		await status?.set("❌")
+		emit({ type: "error", roomId, prompt: `magic: ${idea}`, message })
+		await client.sendTextMessage(roomId, `dyfuzor ✗ ${message.split("\n")[0]}`).catch(() => {})
+	}
+}
+
+const randomSeed = (): number => Math.floor(Math.random() * 0x7fffffff)
 
 /**
  * `!dyfuzor today` / `<date>`: pick a random Wikipedia "on this day" event, turn it into a prompt
@@ -297,6 +409,7 @@ async function runOnThisDay(
 	spec: string,
 	cfg: RunConfig,
 	emit: (e: MatrixBotEvent) => void,
+	status?: StatusReaction,
 ): Promise<void> {
 	const file = join(cfg.tmpDir ?? tmpdir(), `dyfuzor-otd-${crypto.randomUUID()}.png`)
 	const date = parseDate(spec, new Date())
@@ -306,6 +419,7 @@ async function runOnThisDay(
 			.catch(() => {})
 		return
 	}
+	await status?.set("🎨")
 	try {
 		const events = await fetchOnThisDay(date.month, date.day)
 		const ev = pickEvent(events)
@@ -333,22 +447,265 @@ async function runOnThisDay(
 		const result = await generate(opts)
 		const bytes = await Bun.file(result.outputPath).bytes()
 		const up = await client.uploadContent(bytes, { type: "image/png", name: "dyfuzor.png" })
-		await client.sendImageMessage(
+		const otdMsg = await (client.sendImageMessage as (r: string, u: string, i: unknown, n: string) => Promise<{ event_id: string }>)(
 			roomId,
 			up.content_uri,
 			{ mimetype: "image/png", w: OTD_SIZE, h: OTD_SIZE, size: bytes.byteLength },
 			"dyfuzor.png",
 		)
+		// Register the OTD image for emoji reactions (reroll, favorite) just like runOne does.
+		if (otdMsg.event_id) {
+			const posted: PostedImage = {
+				roomId,
+				model: OTD_IMAGE_MODEL,
+				prompt: imagePrompt,
+				loras: [],
+				seed: result.seed,
+				width: OTD_SIZE,
+				height: OTD_SIZE,
+			}
+			if (result.archivedPath !== undefined) posted.archivedPath = result.archivedPath
+			registerPostedImage(otdMsg.event_id, posted)
+		}
 		// Let a caption-send failure surface as an error (don't report `done` if the text never lands).
 		await client.sendTextMessage(roomId, buildChatText(ev, date.label))
+		if (result.seed !== undefined) {
+			await client.sendTextMessage(roomId, formatCommand({ model: OTD_IMAGE_MODEL, prompt: imagePrompt, seed: result.seed, width: OTD_SIZE, height: OTD_SIZE })).catch(() => {})
+		}
+		await status?.set("✅")
+		if (otdMsg.event_id) void addHintReactions(client, roomId, otdMsg.event_id).catch(() => {})
 		emit({ type: "done", roomId, prompt: `on this day: ${date.label}`, totalSec: result.totalSec })
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err)
+		await status?.set("❌")
 		emit({ type: "error", roomId, prompt: `on this day: ${spec}`, message })
 		await client.sendTextMessage(roomId, `dyfuzor ✗ ${message.split("\n")[0]}`).catch(() => {})
 	} finally {
 		await unlink(file).catch(() => {})
 	}
+}
+
+/**
+ * Strip the Unicode variation selector U+FE0F from an emoji string so that
+ * `❤️` (U+2764 U+FE0F) and `❤` (U+2764) compare equal.  🎲 / 🎰 are
+ * single codepoints and need no normalisation, but this is applied uniformly.
+ */
+function normalizeEmoji(s: string): string {
+	return s.replace(/️/g, "")
+}
+
+const EMOJI_REROLL = normalizeEmoji("🎲")
+const EMOJI_RANDOM_LORA = normalizeEmoji("🎰")
+const EMOJI_FAVORITE = normalizeEmoji("❤️")
+const EMOJI_UPSCALE = normalizeEmoji("⬆️")
+
+/** The hint row the bot adds to its own image — shows users what reactions are available. */
+const HINT_EMOJIS = [EMOJI_REROLL, EMOJI_RANDOM_LORA, EMOJI_FAVORITE, EMOJI_UPSCALE]
+
+/**
+ * Wait until an event the bot itself just sent is fully reconciled on the room timeline — i.e. the
+ * remote echo has come back through `/sync` and `MatrixEvent.status` is `null` (no longer a pending
+ * local echo). Reacting before that point attaches the annotation to a transient local-echo id that
+ * gets swapped out from under it, so the hint reactions never land. This is exactly why reactions to
+ * USER messages always worked: those events are only ever seen *after* sync, already settled.
+ *
+ * Best-effort: resolves after `timeoutMs` regardless, so a missed/slow sync degrades to "react anyway"
+ * rather than dropping the hint row forever.
+ */
+async function waitForOwnEventSettled(
+	client: MatrixClient,
+	roomId: string,
+	eventId: string,
+	timeoutMs = 15000,
+): Promise<void> {
+	const deadline = Date.now() + timeoutMs
+	for (;;) {
+		const ev = client.getRoom(roomId)?.findEventById(eventId)
+		// status === null means the event came back via sync (settled); a pending local echo is non-null.
+		if (ev && ev.status == null) return
+		if (Date.now() >= deadline) return
+		await new Promise((r) => setTimeout(r, 250))
+	}
+}
+
+/**
+ * React to `eventId` with each hint emoji (best-effort; never throws). Waits for the bot's own
+ * message to settle on the timeline first (see {@link waitForOwnEventSettled}) — otherwise the
+ * annotations race the local echo and break.
+ */
+async function addHintReactions(client: MatrixClient, roomId: string, eventId: string): Promise<void> {
+	await waitForOwnEventSettled(client, roomId, eventId)
+	// Call sendEvent INLINE (don't hoist it into a local) so `this` stays bound to `client`. A
+	// detached `const send = client.sendEvent` loses `this`, and sendEvent throws *synchronously*
+	// (`this.addThreadRelationIfNeeded` on undefined) before returning a Promise — so `.catch()`
+	// can't see it and the throw crashes the whole process. This is why hint reactions never landed.
+	const send = (key: string): Promise<unknown> =>
+		(client.sendEvent as (r: string, t: string, c: unknown) => Promise<unknown>)(roomId, "m.reaction", {
+			"m.relates_to": { rel_type: "m.annotation", event_id: eventId, key },
+		})
+	for (const key of HINT_EMOJIS) {
+		await send(key).catch(() => {})
+	}
+}
+
+/** ⬆️ upscale — run ESRGAN on the archived PNG and post the result. */
+async function runUpscale(
+	client: MatrixClient,
+	roomId: string,
+	posted: PostedImage,
+	cfg: RunConfig,
+	emit: (e: MatrixBotEvent) => void,
+	status: StatusReaction,
+): Promise<void> {
+	const file = join(cfg.tmpDir ?? tmpdir(), `dyfuzor-upscale-${crypto.randomUUID()}.png`)
+	try {
+		const upscaleOpts: Parameters<typeof upscale>[0] = { input: posted.archivedPath!, output: file }
+		if (cfg.config) upscaleOpts.config = cfg.config
+		const result = await upscale(upscaleOpts)
+		const bytes = await Bun.file(result.outputPath).bytes()
+		const up = await client.uploadContent(bytes, { type: "image/png", name: "upscaled.png" })
+		const imgMsg = await (client.sendImageMessage as (r: string, u: string, i: unknown, n: string) => Promise<{ event_id: string }>)(
+			roomId,
+			up.content_uri,
+			{ mimetype: "image/png", size: bytes.byteLength },
+			"upscaled.png",
+		)
+		// Register the upscaled image so it can itself be rerolled or favorited.
+		if (imgMsg.event_id) {
+			const upscaledPosted: PostedImage = { ...posted }
+			if (result.archivedPath !== undefined) upscaledPosted.archivedPath = result.archivedPath
+			registerPostedImage(imgMsg.event_id, upscaledPosted)
+		}
+		await status.set("✅")
+		if (imgMsg.event_id) void addHintReactions(client, roomId, imgMsg.event_id).catch(() => {})
+		emit({ type: "done", roomId, prompt: "⬆️ upscale", totalSec: result.totalSec })
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err)
+		await status.set("❌")
+		emit({ type: "error", roomId, prompt: "⬆️ upscale", message })
+		await client.sendTextMessage(roomId, `dyfuzor ✗ upscale failed: ${message.split("\n")[0]}`).catch(() => {})
+	} finally {
+		await unlink(file).catch(() => {})
+	}
+}
+
+/**
+ * React to an emoji on an image the bot posted.
+ * 🎲 reroll — same prompt/model/LoRAs, new random seed.
+ * 🎰 random-lora — same prompt/model/seed, one extra LoRA picked at random.
+ * ❤️ favorite — copy the archived PNG + JSON sidecar into `favorites/`.
+ * ⬆️ upscale — run ESRGAN on the archived PNG and post the 4× result.
+ */
+async function handleReaction(
+	event: MatrixEvent,
+	room: Room | undefined,
+	client: MatrixClient,
+	runCfg: RunConfig,
+	emit: (e: MatrixBotEvent) => void,
+): Promise<void> {
+	const rel = event.getContent()["m.relates_to"] as
+		| { rel_type: string; event_id: string; key: string }
+		| undefined
+	if (!rel || rel.rel_type !== "m.annotation") return
+
+	const targetEventId = rel.event_id
+	const emoji = normalizeEmoji(rel.key ?? "")
+	const roomId = room?.roomId ?? event.getRoomId()
+	if (!roomId) return
+
+	// The map gates: only react to images the bot itself posted; ignore everything else silently.
+	const posted = postedImages.get(targetEventId)
+	if (!posted) return
+
+	const say = (text: string) => client.sendTextMessage(roomId, text).catch(() => {})
+
+	if (emoji === EMOJI_REROLL) {
+		// Reroll: same prompt / model / LoRAs, fresh seed.
+		// exactOptionalPropertyTypes: build base and add optional fields only when defined.
+		const genSpec: GenSpec = {
+			prompt: posted.prompt,
+			loras: posted.loras,
+			seed: randomSeed(),
+			label: typeof posted.prompt === "string" ? posted.prompt : "magic",
+		}
+		if (posted.width !== undefined) genSpec.width = posted.width
+		if (posted.height !== undefined) genSpec.height = posted.height
+		if (posted.steps !== undefined) genSpec.steps = posted.steps
+		if (posted.cfgScale !== undefined) genSpec.cfgScale = posted.cfgScale
+		if (posted.guidance !== undefined) genSpec.guidance = posted.guidance
+		if (posted.negativePrompt !== undefined) genSpec.negativePrompt = posted.negativePrompt
+		emit({ type: "match", roomId, prompt: "🎲 reroll" })
+		const status = makeStatus(client, roomId, targetEventId)
+		await status.set("⏳")
+		await enqueue(() => runOne(client, roomId, posted.model, genSpec, runCfg, emit, status))
+	} else if (emoji === EMOJI_RANDOM_LORA) {
+		// Random-lora: same prompt / model / seed, plus one extra LoRA from the model's library.
+		const taken = new Set(posted.loras.map((l) => l.name))
+		const pool = (await listLoras(posted.model, runCfg.config))
+			.map((e) => e.name)
+			.filter((name) => !taken.has(name))
+		if (!pool.length) {
+			await say(`dyfuzor ✗ no spare LoRAs available for ${posted.model}`)
+			return
+		}
+		const picked = pool[Math.floor(Math.random() * pool.length)]!
+		const newLoras: ReproLora[] = [...posted.loras, { name: picked }]
+		// exactOptionalPropertyTypes: build base and add optional fields only when defined.
+		const genSpec: GenSpec = {
+			prompt: posted.prompt,
+			loras: newLoras,
+			label: typeof posted.prompt === "string" ? posted.prompt : "magic",
+		}
+		if (posted.seed !== undefined) genSpec.seed = posted.seed
+		if (posted.width !== undefined) genSpec.width = posted.width
+		if (posted.height !== undefined) genSpec.height = posted.height
+		if (posted.steps !== undefined) genSpec.steps = posted.steps
+		if (posted.cfgScale !== undefined) genSpec.cfgScale = posted.cfgScale
+		if (posted.guidance !== undefined) genSpec.guidance = posted.guidance
+		if (posted.negativePrompt !== undefined) genSpec.negativePrompt = posted.negativePrompt
+		emit({ type: "match", roomId, prompt: "🎰 +lora" })
+		const status = makeStatus(client, roomId, targetEventId)
+		await status.set("⏳")
+		await enqueue(() => runOne(client, roomId, posted.model, genSpec, runCfg, emit, status))
+	} else if (emoji === EMOJI_FAVORITE) {
+		// Favorite: copy the already-archived PNG + sidecar JSON into favorites/.
+		// We avoid re-downloading from Matrix — the archived copy was written at generation time.
+		const archiveDir = runCfg.config?.archiveDir ?? defaultConfig.archiveDir
+		if (!archiveDir || !posted.archivedPath) {
+			await say("dyfuzor ✗ favorites need archiving enabled")
+			return
+		}
+		try {
+			const favDir = join(archiveDir, "favorites")
+			await mkdir(favDir, { recursive: true })
+			const stem = basename(posted.archivedPath, ".png")
+			await copyFile(posted.archivedPath, join(favDir, `${stem}.png`))
+			// Copy the JSON sidecar if it exists (same stem, .json extension).
+			const srcJson = join(archiveDir, `${stem}.json`)
+			await copyFile(srcJson, join(favDir, `${stem}.json`)).catch(() => {})
+			// Confirm with a 💾 reaction (one-shot, not the swapping status).
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			await (client.sendEvent as (r: string, t: string, c: unknown) => Promise<unknown>)(
+				roomId,
+				"m.reaction",
+				{ "m.relates_to": { rel_type: "m.annotation", event_id: targetEventId, key: "💾" } },
+			).catch(() => {})
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err)
+			await say(`dyfuzor ✗ favorite failed: ${message.split("\n")[0]}`)
+		}
+	} else if (emoji === EMOJI_UPSCALE) {
+		const archiveDir = runCfg.config?.archiveDir ?? defaultConfig.archiveDir
+		if (!archiveDir || !posted.archivedPath) {
+			await say("dyfuzor ✗ upscale needs archiving enabled")
+			return
+		}
+		emit({ type: "match", roomId, prompt: "⬆️ upscale" })
+		const status = makeStatus(client, roomId, targetEventId)
+		await status.set("⏳")
+		await enqueue(() => runUpscale(client, roomId, posted, runCfg, emit, status))
+	}
+	// Any other emoji on a posted image is silently ignored.
 }
 
 /** Handle returned by {@link startMatrixBot} — stop the bot or push a message to its rooms. */
@@ -374,8 +731,8 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 	const emit = options.onEvent ?? (() => {})
 
 	const runCfg: RunConfig = {
-		model: options.model ?? "klein-4b",
-		width: options.width ?? 512,
+		model: options.model ?? "krea2-turbo",
+		width: options.width ?? 1024,
 		height: options.height ?? 512,
 	}
 	if (options.config) runCfg.config = options.config
@@ -440,6 +797,11 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 
 	const handleEvent = async (event: MatrixEvent, room: Room | undefined): Promise<void> => {
 		await client.decryptEventIfNeeded(event)
+		// Reactions on images the bot posted drive reroll / random-lora / favorite.
+		if (event.getType() === "m.reaction") {
+			void handleReaction(event, room, client, runCfg, emit)
+			return
+		}
 		if (event.getType() !== "m.room.message") return
 		const content = event.getContent()
 		const body = content["body"]
@@ -451,15 +813,20 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 		if (options.match) {
 			const prompt = options.match(body)
 			if (!prompt) return
+			const targetEventId = event.getId()
+			const status = targetEventId ? makeStatus(client, roomId, targetEventId) : undefined
 			emit({ type: "match", roomId, prompt })
-			await enqueue(() => runOne(client, roomId, prompt, runCfg.model, [], runCfg, emit))
+			await status?.set("⏳")
+			await enqueue(() => runOne(client, roomId, runCfg.model, { prompt, loras: [] }, runCfg, emit, status))
 			return
 		}
 
 		const cmd = parseCommand(body)
 		if (!cmd) return
 		if (cmd.kind === "listModels") {
-			await say(roomId, modelsMessage(runCfg.model))
+			const gens = await listGenerators()
+			const genLine = gens.length ? `\n\ngenerators: ${gens.map((n) => `#${n}`).join(", ")}` : ""
+			await say(roomId, modelsMessage(runCfg.model) + genLine)
 			return
 		}
 		if (cmd.kind === "listLoras") {
@@ -470,16 +837,59 @@ export async function startMatrixBot(options: MatrixOptions = {}): Promise<Matri
 			return
 		}
 		if (cmd.kind === "onThisDay") {
+			const targetEventId = event.getId()
+			const status = targetEventId ? makeStatus(client, roomId, targetEventId) : undefined
 			emit({ type: "match", roomId, prompt: `on this day: ${cmd.spec}` })
-			await enqueue(() => runOnThisDay(client, roomId, cmd.spec, runCfg, emit))
+			await status?.set("⏳")
+			await enqueue(() => runOnThisDay(client, roomId, cmd.spec, runCfg, emit, status))
+			return
+		}
+		if (cmd.kind === "magic") {
+			const model = cmd.model ? resolveModel(cmd.model) : runCfg.model
+			if (!model)
+				return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
+			if (!models[model].modes.includes("generate"))
+				return void say(roomId, `"${model}" is edit-only — magic prompt needs a text-to-image model`)
+			const targetEventId = event.getId()
+			const status = targetEventId ? makeStatus(client, roomId, targetEventId) : undefined
+			emit({ type: "match", roomId, prompt: `magic: ${cmd.idea}` })
+			await status?.set("⏳")
+			await enqueue(() => runMagic(client, roomId, model, cmd.idea, runCfg, emit, status))
 			return
 		}
 		// generate
 		const model = cmd.model ? resolveModel(cmd.model) : runCfg.model
 		if (!model)
 			return void say(roomId, `unknown model "${cmd.model}"\n${modelsMessage(runCfg.model)}`)
-		emit({ type: "match", roomId, prompt: cmd.prompt })
-		await enqueue(() => runOne(client, roomId, cmd.prompt, model, cmd.loras, runCfg, emit))
+		// A `#name` prompt is a named generator: expand its grammar (seeded) into the prompt now, and
+		// pin that seed so the same command reproduces both the prompt and the image. Everything else
+		// (model, LoRAs, size, sampling) stays exactly as the command parsed it.
+		let prompt = cmd.prompt
+		let seed = cmd.seed
+		let label = cmd.prompt
+		if (cmd.generator) {
+			seed = cmd.seed ?? randomSeed()
+			try {
+				prompt = await expandByName(cmd.generator, seed)
+			} catch (err) {
+				return void say(roomId, `dyfuzor ✗ ${err instanceof Error ? err.message : String(err)}`)
+			}
+			label = `#${cmd.generator}`
+		}
+		const targetEventId = event.getId()
+		const status = targetEventId ? makeStatus(client, roomId, targetEventId) : undefined
+		emit({ type: "match", roomId, prompt: label })
+		await status?.set("⏳")
+		const genSpec: GenSpec = { prompt, loras: cmd.loras }
+		if (cmd.generator) genSpec.label = label
+		if (seed !== undefined) genSpec.seed = seed
+		if (cmd.width !== undefined) genSpec.width = cmd.width
+		if (cmd.height !== undefined) genSpec.height = cmd.height
+		if (cmd.steps !== undefined) genSpec.steps = cmd.steps
+		if (cmd.cfgScale !== undefined) genSpec.cfgScale = cmd.cfgScale
+		if (cmd.guidance !== undefined) genSpec.guidance = cmd.guidance
+		if (cmd.negativePrompt !== undefined) genSpec.negativePrompt = cmd.negativePrompt
+		await enqueue(() => runOne(client, roomId, model, genSpec, runCfg, emit, status))
 	}
 
 	const joinedRooms = (): string[] =>

@@ -32,3 +32,4 @@ Thumbs.db
 
 # codegraph daemon
 .codegraph/
+src/ai/sfera
